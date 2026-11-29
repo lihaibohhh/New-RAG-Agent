@@ -8,7 +8,7 @@ from typing import Any
 
 from langchain_core.messages import ToolMessage
 
-from agent_tools.contracts.retrieval import decode_retrieval_outcome
+from react_agent.agent.tool_flow import decode_retrieval_outcome
 
 
 logger = logging.getLogger(__name__)

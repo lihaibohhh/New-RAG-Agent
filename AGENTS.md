@@ -10,7 +10,7 @@
 
 - `react_agent/agent/`：Agent 状态、节点、路由、工具策略、用量计算、图编译、执行上下文与对话用例。
 - `react_agent/agent/context_management/`：从完整 Agent State 构造单次模型输入，管理轮次分段、Token 预算、工具协议修复、证据索引与后续压缩契约。
-- `agent_tools/contracts/`：Agent 与工具适配器共享的 ToolResult、标准化检索结果和重试执行契约。
+- `agent_tools/contracts/`：Agent 与工具适配器共享的 ToolResult 和重试执行契约；RAG 结果由 `agent_tools/rag.py` 直接构造，检索结果的 Agent 侧解释与裁剪归 `react_agent/agent/tool_flow/` 管理。
 - `react_agent/models/`：LLM Provider 解析、创建与缓存；由 Runtime、评测和显式脚本消费。
 - `react_agent/observability/`：应用会话用量记录与展示；知识库建库计时归 `knowledge/ingestion/observability.py`。
 - `react_agent/conversations/`：会话契约、管理用例、Repository Port 与 Checkpointer 基础设施。

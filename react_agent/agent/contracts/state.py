@@ -201,7 +201,3 @@ class State(InputState):
     last_tool_batch_errors: List[Dict[str, Any]] = field(default_factory=list)
     """最近一个工具批次的全部错误；每批覆盖，不跨批累积。"""
 
-    # FIX-⑪: 删除三个从未实现的字段（全局 grep 确认无其他文件引用）：
-    #   tool_failure_counts — 无实现，无读取方
-    #   tool_blacklist      — 无实现，无读取方
-    #   reflection_count    — 无实现，无读取方

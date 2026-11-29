@@ -9,10 +9,10 @@ from typing import Any
 from langchain_core.messages import HumanMessage, ToolMessage
 
 from agent_tools.contracts.results import decode_tool_result
-from agent_tools.contracts.retrieval import decode_retrieval_outcome
 from react_agent.agent.context_management.budget_policy import (
     select_context_messages,
 )
+from react_agent.agent.tool_flow import decode_retrieval_outcome
 from react_agent.agent.context_management.budgeting import (
     MessageTokenCounter,
 )

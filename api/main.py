@@ -59,8 +59,8 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Evidence-Based Research Agent API",
     description=(
-        "可信证据型金融与行业研究 Agent — FastAPI serving 层，"
-        "支持私有研报检索、公开信息补充、来源追溯与 SSE 流式输出"
+        "可信证据型行业与市场研究 Agent — FastAPI serving 层，"
+        "支持私有行业报告检索、公开信息补充、来源追溯与 SSE 流式输出"
     ),
     version="1.0.0",
     lifespan=lifespan,

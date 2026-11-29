@@ -6,7 +6,6 @@ from langchain_core.tools import tool
 
 from knowledge.contracts import KnowledgeValidationError, RetrievalResult
 from knowledge.services import RagService
-from agent_tools.contracts.retrieval import retrieval_meta
 from agent_tools.contracts.results import tool_error as _err
 from agent_tools.contracts.results import tool_success as _ok
 from agent_tools.contracts.retry import with_retry
@@ -15,12 +14,14 @@ from agent_tools.contracts.retry import with_retry
 TOOL_NAME = "query_internal_knowledge"
 
 _DESCRIPTION = (
-    "【触发条件】用户询问具体公司财务数据、行业研报观点、券商评级、目标价、"
-    "盈利预测、已入库政策条款或研报图表数据时，必须优先调用本工具。\n"
-    "【不触发条件】通用概念解释或用户明确要求互联网最新信息时不使用。\n"
-    "【输入】使用公司名 + 指标 + 报告期等精炼金融关键词。\n"
+    "【知识库范围】当前私有知识库收录行业研究报告、行业周报/月报、策略报告、"
+    "白皮书和政策解读。\n"
+    "【触发条件】用户询问行业规模、供需、价格与景气、产业链、竞争格局、政策、"
+    "技术趋势，或需要核对行业报告中的指标和图表证据时优先调用。\n"
+    "【不触发条件】通用概念解释、超出已入库行业范围，或用户明确要求互联网最新信息时不使用。\n"
+    "【输入】使用行业/市场 + 研究主题 + 时间范围等精炼关键词。\n"
     "【输出】data.results 返回正文、来源文档、页码和 chunk_id；"
-    "has_relevant_content=False 时禁止根据知识库编造答案。"
+    "has_relevant_content=False 时禁止根据知识库编造答案；任何结论都只能依据实际可见证据。"
 )
 
 
@@ -99,19 +100,20 @@ def _to_tool_payload(result: RetrievalResult) -> dict:
             "results": results,
             "has_relevant_content": has_content,
         },
-        meta=retrieval_meta(
-            has_relevant_content=has_content,
-            retrieved_count=len(results),
-            candidates_count=result.candidates_count,
-            reranked_count=result.reranked_count,
-            stage=result.stage,
-            cache_hit=result.cache_hit,
-            cache_tier=result.cache_tier,
-            matched_query_id=result.matched_query_id,
-            best_similarity=result.best_similarity,
-            top_score=round(result.top_score, 4),
-            timings=result.timings,
-        ),
+        meta={
+            "result_kind": "knowledge_retrieval",
+            "has_relevant_content": has_content,
+            "retrieved_count": len(results),
+            "candidates_count": result.candidates_count,
+            "reranked_count": result.reranked_count,
+            "stage": result.stage,
+            "cache_hit": result.cache_hit,
+            "cache_tier": result.cache_tier,
+            "matched_query_id": result.matched_query_id,
+            "best_similarity": result.best_similarity,
+            "top_score": round(result.top_score, 4),
+            "timings": result.timings,
+        },
     )
 
 

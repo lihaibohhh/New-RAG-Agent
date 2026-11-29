@@ -11,11 +11,6 @@ from langchain_core.messages import AIMessage, AnyMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.prebuilt import ToolNode
 
-from agent_tools.contracts.retrieval import (
-    bound_retrieval_payload,
-    decode_retrieval_outcome,
-    is_retrieval_payload,
-)
 from agent_tools.contracts.results import decode_tool_result, tool_error
 from react_agent.agent.contracts.dependencies import (
     AgentDependencies,
@@ -34,6 +29,257 @@ from react_agent.agent.time import now_iso_in_timezone
 
 
 logger = logging.getLogger(__name__)
+
+
+_RETRIEVAL_RESULT_KIND = "knowledge_retrieval"
+_MIN_VISIBLE_CONTENT_CHARS = 24
+
+
+@dataclass(frozen=True)
+class EvidenceItem:
+    """Agent 从知识检索工具结果中读取的单条证据。"""
+
+    content: str
+    source_file: str
+    source_page: int | None
+    chunk_id: str
+    content_truncated: bool = False
+
+
+@dataclass(frozen=True)
+class RetrievalOutcome:
+    """Agent 使用的知识检索结果视图。"""
+
+    ok: bool
+    executed: bool
+    query: str
+    has_relevant_content: bool | None
+    retrieval_hit: bool
+    evidence: tuple[EvidenceItem, ...]
+    total_results: int
+    error_code: str | None
+
+
+def is_retrieval_payload(payload: dict[str, Any]) -> bool:
+    """识别知识检索结果；旧 Checkpoint 按检索语义字段兼容。"""
+    meta = payload.get("meta")
+    meta = meta if isinstance(meta, dict) else {}
+    if meta.get("result_kind") == _RETRIEVAL_RESULT_KIND:
+        return True
+    data = payload.get("data")
+    return (
+        isinstance(data, dict)
+        and isinstance(data.get("results"), list)
+        and (
+            "has_relevant_content" in meta
+            or "retrieval_hit" in meta
+            or "has_relevant_content" in data
+        )
+    )
+
+
+def decode_retrieval_outcome(content: Any) -> RetrievalOutcome | None:
+    """把知识检索 ToolResult 转成 Agent 内部可直接消费的结果。"""
+    payload = content if isinstance(content, dict) else decode_tool_result(content)
+    if not is_retrieval_payload(payload):
+        return None
+
+    meta = payload.get("meta")
+    meta = meta if isinstance(meta, dict) else {}
+    data = payload.get("data")
+    data = data if isinstance(data, dict) else {}
+    raw_results = data.get("results")
+    raw_results = raw_results if isinstance(raw_results, list) else []
+
+    evidence: list[EvidenceItem] = []
+    for raw in raw_results:
+        if not isinstance(raw, dict):
+            continue
+        page = raw.get("source_page", raw.get("page"))
+        if not isinstance(page, int) or isinstance(page, bool) or page < 1:
+            page = None
+        evidence.append(
+            EvidenceItem(
+                content=str(raw.get("content") or "").strip(),
+                source_file=str(raw.get("source_file") or raw.get("source") or ""),
+                source_page=page,
+                chunk_id=str(raw.get("chunk_id") or ""),
+                content_truncated=bool(raw.get("content_truncated")),
+            )
+        )
+
+    total_results = meta.get("total_results", len(raw_results))
+    if not isinstance(total_results, int) or isinstance(total_results, bool):
+        total_results = len(raw_results)
+    total_results = max(total_results, len(raw_results))
+    relevant = meta.get("has_relevant_content")
+    if relevant is None:
+        relevant = data.get("has_relevant_content")
+    if relevant is not None:
+        relevant = bool(relevant)
+    retrieval_hit = bool(meta.get("retrieval_hit") or relevant or total_results)
+    error = payload.get("error")
+    error_code = (
+        str(error.get("code"))
+        if isinstance(error, dict) and error.get("code")
+        else None
+    )
+    return RetrievalOutcome(
+        ok=payload.get("ok") is True,
+        executed=meta.get("executed") is not False,
+        query=str(payload.get("query") or ""),
+        has_relevant_content=relevant,
+        retrieval_hit=retrieval_hit,
+        evidence=tuple(evidence),
+        total_results=total_results,
+        error_code=error_code,
+    )
+
+
+def bound_retrieval_payload(payload: dict[str, Any], max_chars: int) -> str:
+    """在工具结果进入 State 前裁剪正文，同时保留引用位置和命中状态。"""
+    budget = max(max_chars, 64)
+    data = payload.get("data")
+    data = data if isinstance(data, dict) else {}
+    meta = payload.get("meta")
+    meta = meta if isinstance(meta, dict) else {}
+    payload["data"] = data
+    payload["meta"] = meta
+    original = data.get("results")
+    original = original if isinstance(original, list) else []
+    retrieval_hit = bool(
+        original or meta.get("retrieval_hit") or meta.get("has_relevant_content")
+    )
+    meta.update(
+        result_kind=_RETRIEVAL_RESULT_KIND,
+        retrieval_hit=retrieval_hit,
+        has_relevant_content=False,
+        has_visible_content=False,
+        total_results=len(original),
+        visible_results=0,
+        kept_results=0,
+        truncated=False,
+    )
+    data.update(results=[], has_relevant_content=False, has_visible_content=False)
+
+    optional_meta = [
+        "timings",
+        "matched_query_id",
+        "best_similarity",
+        "cache_tier",
+        "top_score",
+        "cache_hit",
+        "stage",
+        "reranked_count",
+        "candidates_count",
+        "retrieved_count",
+    ]
+    bodies: list[str] = []
+    for raw in original:
+        if not isinstance(raw, dict):
+            continue
+        body = str(raw.get("content") or "")
+        if body.startswith("[来源：") and "\n" in body:
+            body = body.split("\n", 1)[1]
+        body = body.strip()
+        if not body:
+            continue
+        item = {key: value for key, value in raw.items() if key != "content"}
+        minimum = min(len(body), _MIN_VISIBLE_CONTENT_CHARS)
+        item.update(content=body[:minimum] + ("…" if len(body) > minimum else ""))
+        if len(body) > minimum:
+            item["content_truncated"] = True
+        data["results"].append(item)
+        meta["visible_results"] = meta["kept_results"] = len(data["results"])
+        while _retrieval_json_length(payload) > budget and optional_meta:
+            meta.pop(optional_meta.pop(0), None)
+        for key in ("score", "doc_type", "industry"):
+            if _retrieval_json_length(payload) <= budget:
+                break
+            item.pop(key, None)
+        if _retrieval_json_length(payload) > budget:
+            data["results"].pop()
+            meta["visible_results"] = meta["kept_results"] = len(data["results"])
+            break
+        bodies.append(body)
+
+    if not bodies and retrieval_hit:
+        return _retrieval_budget_error(payload, budget, len(original))
+
+    for index, body in enumerate(bodies):
+        item = data["results"][index]
+        remaining_items = len(bodies) - index
+        baseline = _retrieval_json_length(payload)
+        share = max(0, (budget - baseline) // remaining_items)
+        target_length = min(budget, baseline + share)
+        current_length = min(len(body), _MIN_VISIBLE_CONTENT_CHARS)
+        low, high = current_length, len(body)
+        best = current_length
+        while low <= high:
+            middle = (low + high) // 2
+            item["content"] = body[:middle] + ("…" if middle < len(body) else "")
+            if middle < len(body):
+                item["content_truncated"] = True
+            else:
+                item.pop("content_truncated", None)
+            if _retrieval_json_length(payload) <= target_length:
+                best = middle
+                low = middle + 1
+            else:
+                high = middle - 1
+        item["content"] = body[:best] + ("…" if best < len(body) else "")
+        if best < len(body):
+            item["content_truncated"] = True
+        else:
+            item.pop("content_truncated", None)
+
+    visible = bool(data["results"])
+    data["has_relevant_content"] = data["has_visible_content"] = visible
+    meta["has_relevant_content"] = meta["has_visible_content"] = visible
+    meta["truncated"] = len(bodies) < len(original) or any(
+        item.get("content_truncated") for item in data["results"]
+    )
+    encoded = _dump_retrieval(payload)
+    if len(encoded) > budget:
+        return _retrieval_budget_error(payload, budget, len(original))
+    return encoded
+
+
+def _retrieval_budget_error(
+    payload: dict[str, Any], budget: int, total_results: int
+) -> str:
+    error = {
+        "ok": False,
+        "tool": payload.get("tool"),
+        "query": "",
+        "data": None,
+        "error": {
+            "code": "EVIDENCE_PAYLOAD_TOO_LARGE",
+            "message": "检索结果超过输出预算，未向模型提供可引用的正文。",
+        },
+        "meta": {
+            "result_kind": _RETRIEVAL_RESULT_KIND,
+            "retrieval_hit": bool(total_results),
+            "has_relevant_content": False,
+            "has_visible_content": False,
+            "total_results": total_results,
+            "visible_results": 0,
+            "truncated": True,
+        },
+    }
+    if _retrieval_json_length(error) <= budget:
+        return _dump_retrieval(error)
+    return _dump_retrieval(
+        {"ok": False, "error": {"code": "EVIDENCE_PAYLOAD_TOO_LARGE"}}
+    )
+
+
+def _retrieval_json_length(value: dict[str, Any]) -> int:
+    return len(_dump_retrieval(value))
+
+
+def _dump_retrieval(value: dict[str, Any]) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
 
 
 _NON_EXECUTED_RAG_ERROR_CODES = frozenset(
@@ -820,12 +1066,17 @@ def _count_consecutive_rag_misses(
 
 
 __all__ = [
+    "EvidenceItem",
+    "RetrievalOutcome",
     "ToolBatch",
+    "bound_retrieval_payload",
     "bound_tool_messages",
     "bound_tool_payload",
     "count_attempted_rag_calls_in_current_turn",
     "count_attempted_tool_calls_in_current_turn",
     "count_successful_rag_calls_in_current_turn",
+    "decode_retrieval_outcome",
     "execute_dynamic_tools",
+    "is_retrieval_payload",
     "parse_tool_batch",
 ]

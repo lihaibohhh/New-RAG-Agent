@@ -8,10 +8,6 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from agent_tools.contracts.retrieval import (
-    is_retrieval_payload,
-    project_retrieval_payload,
-)
 from react_agent.agent.context_management.contracts import TurnMemory
 from react_agent.agent.context_management.segmentation import (
     is_real_human_message,
@@ -19,7 +15,11 @@ from react_agent.agent.context_management.segmentation import (
     segment_turn_blocks,
 )
 from react_agent.agent.context_management.turn_memory import turn_id_for_block
-from react_agent.agent.tool_flow import extract_tool_call_ids
+from react_agent.agent.tool_flow import (
+    decode_retrieval_outcome,
+    extract_tool_call_ids,
+    is_retrieval_payload,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -254,6 +254,103 @@ def _project_envelope(payload: dict[str, Any], original_chars: int, limit: int) 
     )
 
 
+def _project_retrieval_payload(
+    payload: dict[str, Any], original_chars: int, limit: int
+) -> str:
+    """按当前模型输入预算投影 RAG 正文，并保留可见引用位置。"""
+    outcome = decode_retrieval_outcome(payload)
+    if outcome is None:
+        raise ValueError("payload 不是知识检索结果")
+    projected: dict[str, Any] = {
+        "ok": payload.get("ok"),
+        "tool": payload.get("tool"),
+        "query": outcome.query[:160],
+        "data": {"results": [], "has_visible_content": False},
+        "meta": {
+            "result_kind": "knowledge_retrieval",
+            "context_truncated": True,
+            "original_chars": original_chars,
+            "retrieval_hit": outcome.retrieval_hit,
+            "total_results": outcome.total_results,
+            "visible_results": 0,
+            "omitted_results": outcome.total_results,
+            "has_visible_content": False,
+        },
+    }
+    visible: list[dict[str, Any]] = projected["data"]["results"]
+    data = payload.get("data")
+    raw_results = data.get("results") if isinstance(data, dict) else []
+    raw_results = raw_results if isinstance(raw_results, list) else []
+    for index, evidence in enumerate(outcome.evidence):
+        raw = raw_results[index] if index < len(raw_results) else {}
+        raw = raw if isinstance(raw, dict) else {}
+        item: dict[str, Any] = {"chunk_id": evidence.chunk_id}
+        if "source" in raw:
+            item["source"] = evidence.source_file
+        else:
+            item["source_file"] = evidence.source_file
+        if "page" in raw:
+            item["page"] = evidence.source_page
+        else:
+            item["source_page"] = evidence.source_page
+        body = evidence.content
+        maximum_excerpt = min(
+            len(body), max(0, limit // max(len(outcome.evidence), 1) // 3)
+        )
+        low, high = 0, maximum_excerpt
+        best = -1
+        visible.append(item)
+        while low <= high:
+            middle = (low + high) // 2
+            item["content"] = body[:middle]
+            item["content_truncated"] = (
+                evidence.content_truncated or middle < len(body)
+            )
+            projected["meta"]["visible_results"] = len(visible)
+            projected["meta"]["omitted_results"] = outcome.total_results - len(
+                visible
+            )
+            if len(_dump(projected)) <= limit:
+                best = middle
+                low = middle + 1
+            else:
+                high = middle - 1
+        if best < 0:
+            visible.pop()
+            break
+        item["content"] = body[:best]
+        item["content_truncated"] = evidence.content_truncated or best < len(body)
+
+    has_visible_content = any(item.get("content") for item in visible)
+    projected["data"]["has_visible_content"] = bool(has_visible_content)
+    projected["meta"].update(
+        visible_results=len(visible),
+        omitted_results=outcome.total_results - len(visible),
+        has_visible_content=bool(has_visible_content),
+    )
+    if not has_visible_content:
+        projected["meta"]["citation_warning"] = (
+            "预算下无可见证据正文，不得据此引用或断言检索无结果"
+        )
+    encoded = _dump(projected)
+    if len(encoded) <= limit:
+        return encoded
+    return _dump(
+        {
+            "ok": payload.get("ok"),
+            "tool": payload.get("tool"),
+            "data": {"results": []},
+            "meta": {
+                "result_kind": "knowledge_retrieval",
+                "context_truncated": True,
+                "retrieval_hit": outcome.retrieval_hit,
+                "omitted_results": outcome.total_results,
+                "citation_warning": "预算下无可引用正文",
+            },
+        }
+    )
+
+
 def project_tool_content(content: str, max_chars: int) -> str:
     """保留结果状态和 RAG 溯源；任何省略均显式标记。"""
     if len(content) <= max_chars:
@@ -270,7 +367,7 @@ def project_tool_content(content: str, max_chars: int) -> str:
         return content[: max(0, limit - len(marker))] + marker
     limit = max(max_chars, _MIN_ENVELOPE_CHARS)
     if is_retrieval_payload(payload):
-        projected = project_retrieval_payload(payload, len(content), limit)
+        projected = _project_retrieval_payload(payload, len(content), limit)
     else:
         projected = _project_envelope(payload, len(content), limit)
     return projected if len(projected) < len(content) else content

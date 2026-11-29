@@ -114,7 +114,7 @@ def test_selected_skill_is_injected_into_system_prompt_without_changing_tools() 
         tools_enabled=True,
     )
 
-    assert "面向金融与行业研究场景" in prompt
+    assert "面向行业与市场研究场景" in prompt
     assert "不得将分析包装成确定性投资建议" in prompt
     assert "【当前任务 Skill】" in prompt
     assert "industry-market-research" in prompt
