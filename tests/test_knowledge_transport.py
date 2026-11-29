@@ -44,6 +44,9 @@ def test_retrieval_result_round_trip_preserves_all_fields() -> None:
         ),
         stage="reranked",
         cache_hit=True,
+        cache_tier="semantic",
+        matched_query_id="cached-query-sha256",
+        best_similarity=0.97,
         candidates_count=20,
         reranked_count=5,
         top_score=0.91,
@@ -62,6 +65,17 @@ def test_retrieval_result_round_trip_preserves_all_fields() -> None:
         "industry": "半导体",
     }
     assert retrieval_result_from_payload(payload) == result
+
+
+def test_old_retrieval_response_defaults_cache_diagnostics_to_null() -> None:
+    result = retrieval_result_from_payload(
+        {"query": "旧响应", "cache_hit": True, "chunks": []}
+    )
+
+    assert result.cache_hit is True
+    assert result.cache_tier is None
+    assert result.matched_query_id is None
+    assert result.best_similarity is None
 
 
 def test_evaluation_result_round_trip_preserves_trace() -> None:

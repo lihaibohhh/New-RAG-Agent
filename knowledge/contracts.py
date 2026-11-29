@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 
 class KnowledgeValidationError(ValueError):
@@ -307,6 +307,9 @@ class RetrievalResult:
     reranked_count: int = 0
     top_score: float = 0.0
     timings: dict[str, float] = field(default_factory=dict)
+    cache_tier: Literal["exact", "semantic"] | None = None
+    matched_query_id: str | None = None
+    best_similarity: float | None = None
 
     @property
     def has_relevant_content(self) -> bool:

@@ -4,15 +4,16 @@ import pytest
 
 from knowledge.contracts import KnowledgeDocument
 from knowledge.rag.application import RetrievalApplicationService
+from knowledge.rag.contracts import CacheLookupResult
 
 
 class FakeCache:
-    def __init__(self, cached: list[KnowledgeDocument] | None = None) -> None:
-        self.cached = cached
+    def __init__(self, cached: CacheLookupResult | None = None) -> None:
+        self.cached = cached or CacheLookupResult()
         self.get_calls = 0
         self.set_calls = 0
 
-    async def get(self, query: str) -> list[KnowledgeDocument] | None:
+    async def get(self, query: str) -> CacheLookupResult:
         self.get_calls += 1
         return self.cached
 
@@ -82,7 +83,7 @@ async def test_evaluation_can_bypass_query_cache() -> None:
         content="新检索结果",
         metadata={"source_file": "new.pdf", "page": 2, "chunk_id": "new"},
     )
-    cache = FakeCache([cached])
+    cache = FakeCache(CacheLookupResult(documents=[cached]))
     vector = FakeVectorRetriever(fresh)
     bm25 = FakeBm25Retriever(fresh)
     service = RetrievalApplicationService(
@@ -95,6 +96,9 @@ async def test_evaluation_can_bypass_query_cache() -> None:
     result = await service.search("问题", top_k=3, use_query_cache=False)
 
     assert result.cache_hit is False
+    assert result.cache_tier is None
+    assert result.matched_query_id is None
+    assert result.best_similarity is None
     assert result.chunks[0].chunk_id == "new"
     assert cache.get_calls == 0
     assert cache.set_calls == 0
@@ -108,7 +112,14 @@ async def test_online_default_still_uses_query_cache() -> None:
         content="缓存结果",
         metadata={"source_file": "cached.pdf", "page": 1, "chunk_id": "cached"},
     )
-    cache = FakeCache([cached])
+    cache = FakeCache(
+        CacheLookupResult(
+            documents=[cached],
+            cache_tier="semantic",
+            matched_query_id="cached-query",
+            best_similarity=0.97,
+        )
+    )
     vector = FakeVectorRetriever(cached)
     bm25 = FakeBm25Retriever(cached)
     service = RetrievalApplicationService(
@@ -121,11 +132,43 @@ async def test_online_default_still_uses_query_cache() -> None:
     result = await service.search("问题", top_k=3)
 
     assert result.cache_hit is True
+    assert result.cache_tier == "semantic"
+    assert result.matched_query_id == "cached-query"
+    assert result.best_similarity == 0.97
     assert cache.get_calls == 1
     assert cache.set_calls == 0
     assert vector.calls == 0
     assert bm25.calls == 0
     assert bm25.prepare_calls == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_documents", [True, False])
+async def test_miss_similarity_survives_retrieval_and_cache_write(has_documents) -> None:
+    document = KnowledgeDocument(
+        content="新证据", metadata={"source_file": "new.pdf", "chunk_id": "new"}
+    )
+    cache = FakeCache(CacheLookupResult(best_similarity=0.9291))
+    vector = FakeVectorRetriever(document)
+    bm25 = FakeBm25Retriever(document)
+    if not has_documents:
+        vector.retrieve = lambda query: []
+        bm25.retrieve = lambda query: []
+    service = RetrievalApplicationService(
+        cache=cache,
+        vector_retriever=vector,
+        bm25_retriever=bm25,
+        reranker=FakeReranker(),
+    )
+
+    result = await service.search("新问题")
+
+    assert result.cache_hit is False
+    assert result.cache_tier is None
+    assert result.matched_query_id is None
+    assert result.best_similarity == 0.9291
+    assert bool(result.chunks) is has_documents
+    assert cache.set_calls == 1
 
 
 @pytest.mark.asyncio
@@ -138,7 +181,7 @@ async def test_single_source_evaluation_never_reuses_hybrid_query_cache() -> Non
         content="BM25 结果",
         metadata={"source_file": "bm25.pdf", "page": 2, "chunk_id": "bm25"},
     )
-    cache = FakeCache([cached])
+    cache = FakeCache(CacheLookupResult(documents=[cached]))
     vector = FakeVectorRetriever(cached)
     bm25_retriever = FakeBm25Retriever(bm25)
     service = RetrievalApplicationService(

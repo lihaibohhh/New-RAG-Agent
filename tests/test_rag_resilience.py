@@ -8,6 +8,7 @@ from knowledge.rag.infrastructure.bm25 import (
     RedisBm25Repository,
 )
 from knowledge.rag.application import RetrievalApplicationService
+from knowledge.rag.contracts import CacheLookupResult
 
 
 class FakeRepository:
@@ -63,7 +64,7 @@ class FakeCorpus:
 
 class FakeCache:
     async def get(self, _query: str):
-        return None
+        return CacheLookupResult()
 
     async def set(self, _query: str, _documents, *, top_score: float) -> None:
         return None

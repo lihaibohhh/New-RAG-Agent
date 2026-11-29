@@ -4,12 +4,17 @@ import json
 import sqlite3
 from types import SimpleNamespace
 
+import pytest
+
 from agent_tools.contracts.retrieval import (
+    bound_retrieval_payload,
     decode_retrieval_outcome,
     retrieval_meta,
 )
 from agent_tools.contracts.results import tool_success
 from agent_tools.sql import create_sql_tool
+from agent_tools.rag import create_rag_tool
+from knowledge.contracts import RetrievedChunk, RetrievalResult
 
 
 class _SqlModel:
@@ -20,6 +25,38 @@ class _SqlModel:
                 "source_file, source_page FROM financial_metrics"
             )
         )
+
+
+@pytest.mark.asyncio
+async def test_rag_tool_exposes_cache_diagnostics_through_bounded_meta() -> None:
+    class FakeRag:
+        async def search(self, query, **kwargs):
+            return RetrievalResult(
+                query=query,
+                chunks=(
+                    RetrievedChunk(
+                        content="可引用证据", source_file="report.pdf",
+                        source_page=3, chunk_id="chunk-3",
+                    ),
+                ),
+                cache_hit=True,
+                cache_tier="semantic",
+                matched_query_id="a" * 64,
+                best_similarity=0.97,
+            )
+
+    tool = create_rag_tool(
+        retrieval_service=FakeRag(), max_retries=0, timeout=5
+    )
+    payload = await tool.ainvoke({"query": "示例问题"})
+    bounded = json.loads(
+        bound_retrieval_payload(json.loads(payload), max_chars=4000)
+    )
+
+    assert bounded["meta"]["cache_tier"] == "semantic"
+    assert bounded["meta"]["matched_query_id"] == "a" * 64
+    assert bounded["meta"]["best_similarity"] == 0.97
+    assert bounded["data"]["results"][0]["chunk_id"] == "chunk-3"
 
 
 def test_retrieval_contract_normalizes_adapter_payload() -> None:

@@ -19,6 +19,7 @@ from knowledge.contracts import (
 )
 from knowledge.rag.contracts import (
     Bm25CandidateRetrieverPort,
+    CacheLookupResult,
     CandidateRetrievalTrace,
     RerankerPort,
     RetrievalRequest,
@@ -75,7 +76,12 @@ class RetrievalApplicationService:
         cache_enabled = use_query_cache and request.filters is None and mode == "hybrid"
 
         stage_started = time.perf_counter()
-        cached_documents = await self._cache.get(request.query) if cache_enabled else None
+        cache_lookup = (
+            await self._cache.get(request.query)
+            if cache_enabled
+            else CacheLookupResult()
+        )
+        cached_documents = cache_lookup.documents
         timings["cache_get"] = round(time.perf_counter() - stage_started, 4)
         if cached_documents is not None:
             return RetrievalResult(
@@ -86,6 +92,9 @@ class RetrievalApplicationService:
                 ),
                 stage="semantic_cache_hit",
                 cache_hit=True,
+                cache_tier=cache_lookup.cache_tier,
+                matched_query_id=cache_lookup.matched_query_id,
+                best_similarity=cache_lookup.best_similarity,
                 timings={**timings, "total": round(time.perf_counter() - total_started, 4)},
             )
 
@@ -100,6 +109,7 @@ class RetrievalApplicationService:
             return RetrievalResult(
                 query=request.query,
                 stage="dual_retrieve_empty" if mode == "hybrid" else f"{mode}_retrieve_empty",
+                best_similarity=cache_lookup.best_similarity,
                 timings={**timings, "total": round(time.perf_counter() - total_started, 4)},
             )
 
@@ -135,6 +145,7 @@ class RetrievalApplicationService:
             candidates_count=len(candidates),
             reranked_count=len(rerank_input),
             top_score=float(top_score or 0.0),
+            best_similarity=cache_lookup.best_similarity,
             timings=timings,
         )
 

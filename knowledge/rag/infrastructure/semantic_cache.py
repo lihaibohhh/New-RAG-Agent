@@ -11,6 +11,7 @@ from typing import Any, Optional
 import numpy as np
 
 from knowledge.contracts import KnowledgeDocument
+from knowledge.rag.contracts import CacheLookupResult
 from knowledge.rag.infrastructure.cache_codec import (
     deserialize_documents,
     deserialize_vector,
@@ -64,7 +65,7 @@ class RedisSemanticCacheAdapter:
         self._threshold = float(threshold)
         self._min_score = float(min_score)
 
-    async def get(self, query: str) -> list[KnowledgeDocument] | None:
+    async def get(self, query: str) -> CacheLookupResult:
         redis_token = _REDIS_PROVIDER.set(self._redis_provider)
         embedding_token = _EMBEDDING_PROVIDER.set(self._embedding_provider)
         try:
@@ -157,7 +158,7 @@ async def _semantic_get(
     query_vec: np.ndarray,
     *,
     threshold: float,
-) -> Optional[list[KnowledgeDocument]]:
+) -> CacheLookupResult:
     """
     批量拉取所有已缓存向量 → 线性余弦相似度扫描 → 返回最优命中结果。
 
@@ -166,18 +167,18 @@ async def _semantic_get(
       2000 条 × 2 KB = ~4 MB，单次 MGET 完全可接受。
       向量已过期（mget 返回 None）的条目会被静默跳过，不影响正确性。
     """
+    best_score, best_id = -1.0, None
     try:
         r = _get_redis()
 
         raw_ids = await r.hkeys(_SEM_INDEX_KEY)
         if not raw_ids:
-            return None
+            return CacheLookupResult()
 
         entry_ids = [_decode(eid) for eid in raw_ids]
         vec_keys  = [_SEM_VEC_PREFIX + eid for eid in entry_ids]
         raw_vecs  = await r.mget(*vec_keys)
 
-        best_score, best_id = -1.0, None
         for eid, raw_vec in zip(entry_ids, raw_vecs):
             if raw_vec is None:
                 # 向量 key 已 TTL 过期，对应 index 条目变为孤儿，跳过即可
@@ -195,7 +196,9 @@ async def _semantic_get(
                 )
                 continue
             score = _cosine_sim(query_vec, cached_vec)
-            if score > best_score:
+            if not np.isfinite(score):
+                continue
+            if best_id is None or score > best_score:
                 best_score, best_id = score, eid
 
         if best_score >= threshold and best_id is not None:
@@ -205,11 +208,18 @@ async def _semantic_get(
                     f"[SemanticCache] ✅ Tier-2 语义命中 "
                     f"(sim={best_score:.4f} ≥ {threshold})"
                 )
-                return deserialize_documents(raw_res)
+                return CacheLookupResult(
+                    documents=deserialize_documents(raw_res),
+                    cache_tier="semantic",
+                    matched_query_id=best_id,
+                    best_similarity=best_score,
+                )
 
     except Exception as e:
         logger.warning(f"[SemanticCache] ⚠️ Tier-2 读取失败: {e}")
-    return None
+    return CacheLookupResult(
+        best_similarity=best_score if best_id is not None else None,
+    )
 
 
 async def _semantic_set(
@@ -269,29 +279,33 @@ async def get_cached_result(
     query: str,
     *,
     threshold: float,
-) -> Optional[list[KnowledgeDocument]]:
+) -> CacheLookupResult:
     """
-    两级查找（接口签名与原版完全兼容）：
+    两级查找，并返回本次查找产生的缓存诊断：
 
-      Tier-1  精确 MD5 匹配 —— 同一 query 字符串，O(1)，无 Embedding 开销
+      Tier-1  精确 SHA-256 匹配 —— 同一 query 字符串，O(1)，无 Embedding 开销
       Tier-2  语义向量匹配 —— 不同措辞但语义相近的 query，使用 Runtime 注入阈值
     """
     # Tier-1: 零 Embedding 开销的快速路径
     result = await _exact_get(query)
     if result is not None:
-        return result
+        return CacheLookupResult(
+            documents=result,
+            cache_tier="exact",
+            matched_query_id=_query_hash(query),
+        )
 
     # Tier-2: 语义匹配
     try:
         query_vec = await _embed(query)
         result = await _semantic_get(query_vec, threshold=threshold)
-        if result is not None:
+        if result.documents is not None:
             logger.info("Redis 语义缓存生效 ✅")
-            return result
+        return result
     except Exception as e:
         logger.warning(f"[SemanticCache] ⚠️ Tier-2 查询异常，降级跳过: {e}")
 
-    return None
+    return CacheLookupResult()
 
 
 async def set_cached_result(
@@ -325,7 +339,7 @@ async def set_cached_result(
     # Tier-1 精确写入
     await _exact_set(query, docs, ttl)
 
-    # Tier-2 语义写入（entry_id 与 Tier-1 使用同一 md5，相同 query 自然去重）
+    # Tier-2 语义写入（entry_id 与 Tier-1 使用同一 SHA-256，相同 query 自然去重）
     try:
         query_vec = await _embed(query)
         entry_id = _query_hash(query)
