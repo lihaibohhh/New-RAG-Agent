@@ -1,4 +1,8 @@
-"""只读财务指标 SQL Tool 适配器。"""
+"""行业报告结构化指标的实验性只读 SQL Tool 适配器。
+
+该模块读取从少量行业报告抽取的 ``financial_metrics`` 数据，覆盖范围有限；
+当前也未注入正式 Agent Runtime。
+"""
 
 from __future__ import annotations
 
@@ -55,8 +59,9 @@ def _query_db(sql: str, db_path: Path) -> list[dict]:
 
 
 def _get_schema() -> str:
-    """返回数据库 Schema 描述，供 LLM 参考"""
+    """返回实验性行业报告指标库的 Schema 描述，供 LLM 参考。"""
     return """
+这是从少量行业报告抽取的实验性指标库，覆盖范围有限。
 数据库目前只有一张核心表：
 
 financial_metrics（财务经营指标）：
@@ -98,7 +103,7 @@ def _run_query(
     model_provider: Callable[[], Any],
 ) -> str:
     """
-    查询金融研报结构化数据库，获取公司财务指标的精确数值。
+    查询从行业报告抽取的实验性结构化指标，并保留来源位置。
 
     适用场景（必须优先于rag_tool调用）：
     - 查询特定公司某年份的具体财务数据（收入、净利润、毛利率、净利率、市盈率等）
@@ -211,12 +216,12 @@ def create_sql_tool(
     db_path: str | Path,
     model_provider: Callable[[], Any],
 ) -> Any:
-    """创建显式注入数据库路径与模型提供者的只读SQL工具。"""
+    """创建显式注入路径与模型提供者的实验性只读 SQL 工具。"""
     resolved_db_path = Path(db_path).resolve()
 
     @tool
     def sql_tool(query: str) -> str:
-        """查询结构化财务数据库中的公司指标和可追溯来源。"""
+        """查询少量行业报告中已抽取的结构化指标和可追溯来源。"""
         return _run_query(
             query,
             db_path=resolved_db_path,

@@ -24,11 +24,12 @@ def register_info_tools(server: FastMCP, expose_admin_tools: bool = False) -> No
         {
             "name": "query_financial_reports",
             "purpose": (
-                "检索已入库金融研报私有知识库，返回证据片段；尽量附带来源文档、页码和 chunk_id。"
+                "检索已入库行业研究报告，返回行业规模、供需、价格、产业链、竞争格局、"
+                "政策和技术趋势等证据片段；尽量附带来源文档、页码和 chunk_id。"
                 "不是实时数据或结构化 SQL 查询工具。该工具会自动处理 RAG 单例预热状态。"
             ),
-            "best_query_format": "公司名 + 指标/主题 + 报告期或关键词",
-            "example": "比亚迪 毛利率 2023Q3",
+            "best_query_format": "行业/市场 + 研究主题 + 时间范围或关键词",
+            "example": "半导体设备 国产化 供需格局 2026",
         },
     ]
 
@@ -57,19 +58,19 @@ def register_info_tools(server: FastMCP, expose_admin_tools: bool = False) -> No
             "name": "financial-rag",
             "version": "0.1.0",
             "transport": "stdio",
-            "purpose": "把金融研报私有知识库检索能力暴露给 Claude Code / Claude Desktop / Cursor 等 MCP 客户端。",
+            "purpose": "把行业研究报告私有知识库检索能力暴露给 Claude Code / Claude Desktop / Cursor 等 MCP 客户端。",
             "available_tools": available_tools,
             "best_for": [
-                "已入库研报中的公司财务指标证据片段检索",
-                "研报结论检索",
-                "行业研究观点查找",
-                "券商评级、目标价、盈利预测查找",
-                "已入库政策文件和监管条款检索",
+                "行业规模、供需、价格和景气变化",
+                "产业链与竞争格局",
+                "行业研究观点及多期观点变化",
+                "政策、技术趋势和风险因素",
+                "已入库行业报告中的指标、表格和出处定位",
             ],
             "not_for": [
                 "实时股价",
                 "实时新闻",
-                "非金融研报相关闲聊",
+                "非行业研究相关闲聊",
                 "没有入库到私有知识库的外部资料",
             ],
         }

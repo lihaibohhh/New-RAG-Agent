@@ -11,11 +11,11 @@ from typing import Any
 from langchain_core.messages import AIMessage, ToolMessage
 
 from agent_tools.contracts.results import decode_tool_result
-from agent_tools.contracts.retrieval import decode_retrieval_outcome
 from react_agent.agent.context_management.contracts import (
     EvidenceSnapshot,
     TurnMemory,
 )
+from react_agent.agent.tool_flow import decode_retrieval_outcome
 from react_agent.agent.context_management.segmentation import (
     is_real_human_message,
     segment_current_turn,

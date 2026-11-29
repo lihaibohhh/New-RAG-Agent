@@ -26,12 +26,14 @@ def _env_bool(name: str, default: bool = False) -> bool:
 
 def _server_instructions(expose_admin_tools: bool) -> str:
     instructions = (
-        "这是一个金融研报私有知识库检索服务。"
-        "当用户需要从已入库研报中查找公司财务数据证据、研报结论、行业观点、政策条款、券商评级、目标价或盈利预测时，"
+        "这是一个行业研究报告私有知识库检索服务。"
+        "当前语料包括行业研究报告、行业周报/月报、策略报告、白皮书和政策解读；"
+        "当用户需要查找行业规模、供需、价格、产业链、竞争格局、政策、技术趋势或多期行业观点时，"
         "优先且通常只需调用 query_financial_reports 工具检索证据片段；它不是实时数据或结构化 SQL 查询工具。"
         "query_financial_reports 会自动检查 RAG 单例预热状态，必要时触发后台预热并短时间(10-40s)等待；"
         "如果仍未就绪，会返回 warming_up 与 retry_after_seconds，稍后重试同一查询即可。"
         "检索结果会尽量返回来源文档、页码和 chunk_id，具体完整性取决于入库元数据。"
+        "所有结论都只能依据实际返回的可见证据，不能推断未展示或未入库的内容。"
         "当需要了解本 MCP Server 能力边界时，调用 server_info。"
     )
 

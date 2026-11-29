@@ -6,10 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from agent_tools.contracts.retrieval import (
+from react_agent.agent.tool_flow import (
     bound_retrieval_payload,
     decode_retrieval_outcome,
-    retrieval_meta,
 )
 from agent_tools.contracts.results import tool_success
 from agent_tools.sql import create_sql_tool
@@ -73,10 +72,11 @@ def test_retrieval_contract_normalizes_adapter_payload() -> None:
                 }
             ]
         },
-        meta=retrieval_meta(
-            has_relevant_content=True,
-            total_results=1,
-        ),
+        meta={
+            "result_kind": "knowledge_retrieval",
+            "has_relevant_content": True,
+            "total_results": 1,
+        },
     )
 
     outcome = decode_retrieval_outcome(payload)
