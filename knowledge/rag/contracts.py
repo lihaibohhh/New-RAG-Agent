@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from knowledge.contracts import (
     KnowledgeDocument,
@@ -48,8 +48,18 @@ class CandidateRetrievalTrace:
     timings: dict[str, float] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class CacheLookupResult:
+    """一次缓存查找的文档与专属诊断；空列表表示命中空结果缓存。"""
+
+    documents: list[KnowledgeDocument] | None = None
+    cache_tier: Literal["exact", "semantic"] | None = None
+    matched_query_id: str | None = None
+    best_similarity: float | None = None
+
+
 class SemanticCachePort(Protocol):
-    async def get(self, query: str) -> list[KnowledgeDocument] | None: ...
+    async def get(self, query: str) -> CacheLookupResult: ...
 
     async def set(
         self,
@@ -127,6 +137,7 @@ class Bm25RepositoryPort(Protocol):
 
 
 __all__ = [
+    "CacheLookupResult",
     "Bm25CandidateRetrieverPort",
     "Bm25RepositoryPort",
     "CandidateRetrievalTrace",

@@ -94,6 +94,7 @@ class FakeRetrievalService:
             candidates_count=4,
             reranked_count=3,
             top_score=0.91,
+            best_similarity=0.9291,
             timings={"total": 0.2},
         )
 
@@ -285,6 +286,9 @@ async def test_search_requires_key_and_preserves_traceability(service) -> None:
 
     assert unauthorized.status_code == 401
     assert response.status_code == 200
+    assert response.json()["cache_tier"] is None
+    assert response.json()["matched_query_id"] is None
+    assert response.json()["best_similarity"] == 0.9291
     assert response.json()["chunks"][0] == {
         "content": "证据正文",
         "source_file": "report.pdf",
@@ -438,6 +442,7 @@ async def test_remote_runtime_uses_http_service_without_local_chroma(service) ->
         await ingestion_remote.close()
 
     assert result.chunks[0].chunk_id == "chunk-8"
+    assert result.best_similarity == 0.9291
     assert traced.stages["bm25"][0].chunk_id == "chunk-8"
     assert traced.configuration["query_cache_enabled"] is False
     assert result.chunks[0].source_page == 8

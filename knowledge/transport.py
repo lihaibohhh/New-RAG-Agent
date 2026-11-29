@@ -86,6 +86,9 @@ class RetrievalResponse(_TransportModel):
     reranked_count: int = 0
     top_score: float = 0.0
     timings: dict[str, float] = Field(default_factory=dict)
+    cache_tier: Literal["exact", "semantic"] | None = None
+    matched_query_id: str | None = None
+    best_similarity: float | None = None
 
 
 class EvaluationCandidatePayload(_TransportModel):
@@ -196,6 +199,9 @@ def retrieval_result_to_payload(result: RetrievalResult) -> dict[str, Any]:
         chunks=[_chunk_schema(chunk) for chunk in result.chunks],
         stage=result.stage,
         cache_hit=result.cache_hit,
+        cache_tier=result.cache_tier,
+        matched_query_id=result.matched_query_id,
+        best_similarity=result.best_similarity,
         candidates_count=result.candidates_count,
         reranked_count=result.reranked_count,
         top_score=result.top_score,
@@ -215,6 +221,9 @@ def retrieval_result_from_payload(
         chunks=tuple(_chunk_domain(chunk) for chunk in schema.chunks),
         stage=schema.stage,
         cache_hit=schema.cache_hit,
+        cache_tier=schema.cache_tier,
+        matched_query_id=schema.matched_query_id,
+        best_similarity=schema.best_similarity,
         candidates_count=schema.candidates_count,
         reranked_count=schema.reranked_count,
         top_score=schema.top_score,

@@ -146,6 +146,9 @@ def bound_retrieval_payload(payload: dict[str, Any], max_chars: int) -> str:
 
     optional_meta = [
         "timings",
+        "matched_query_id",
+        "best_similarity",
+        "cache_tier",
         "top_score",
         "cache_hit",
         "stage",

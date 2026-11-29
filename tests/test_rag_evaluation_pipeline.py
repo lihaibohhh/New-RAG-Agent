@@ -4,6 +4,7 @@ import pytest
 
 from knowledge.contracts import KnowledgeDocument
 from knowledge.rag.application import RetrievalApplicationService
+from knowledge.rag.contracts import CacheLookupResult
 
 
 def _document(chunk_id: str, content: str | None = None) -> KnowledgeDocument:
@@ -52,7 +53,7 @@ class _Bm25:
 
 class _NullCache:
     async def get(self, _query: str):
-        return None
+        return CacheLookupResult()
 
     async def set(self, _query: str, _documents, *, top_score: float) -> None:
         return None
