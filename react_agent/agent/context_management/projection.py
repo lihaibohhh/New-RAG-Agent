@@ -70,6 +70,8 @@ def _history_evidence_record(
             source_page=memory_record.source_page,
             chunk_id=memory_record.chunk_id,
         )
+        if memory_record.source_pages:
+            record["source_pages"] = list(memory_record.source_pages)
     elif memory_record.kind == "web_search":
         record.update(
             title=memory_record.title,
@@ -285,6 +287,11 @@ def _project_retrieval_payload(
         raw = raw_results[index] if index < len(raw_results) else {}
         raw = raw if isinstance(raw, dict) else {}
         item: dict[str, Any] = {"chunk_id": evidence.chunk_id}
+        if evidence.source_pages:
+            item["source_pages"] = list(evidence.source_pages)
+        for key in ("role", "position", "anchor_chunk_id"):
+            if key in raw:
+                item[key] = raw[key]
         if "source" in raw:
             item["source"] = evidence.source_file
         else:

@@ -64,6 +64,10 @@ def _merge_table_chunks(existing: ParsedChunk, incoming: ParsedChunk) -> ParsedC
     fragment_count = int(metadata.get("docling_table_fragment_count") or 1) + 1
     metadata["docling_table_fragment_count"] = fragment_count
     metadata["docling_table_preserved"] = True
+    metadata["reading_order_reliable"] = (
+        existing.metadata.get("reading_order_reliable", False)
+        and incoming.metadata.get("reading_order_reliable", False)
+    )
     metadata["doc_items"] = tuple(
         dict.fromkeys(
             (
@@ -313,6 +317,12 @@ class DoclingServiceAdapter:
     ) -> ParseResult:
         attempts = self._segment_retries + 1
         for attempt in range(1, attempts + 1):
+            started = asyncio.get_running_loop().time()
+            logger.info(
+                "[DOCLING] 分段开始 source=%s segment=%s/%s pages=%s attempt=%s/%s",
+                Path(request.file_path).name, segment.index if segment else 1, segment_count,
+                f"{segment.page_start}-{segment.page_end}" if segment else "all", attempt, attempts,
+            )
             try:
                 payload = await self._submit_and_collect(
                     client,
@@ -327,6 +337,11 @@ class DoclingServiceAdapter:
                     segment=segment,
                     segment_count=segment_count,
                     preserve_tables=self._preserve_tables,
+                )
+                logger.info(
+                    "[DOCLING] 分段完成 source=%s segment=%s/%s chunks=%s elapsed=%.1fs",
+                    Path(request.file_path).name, segment.index if segment else 1, segment_count,
+                    len(result.chunks), asyncio.get_running_loop().time() - started,
                 )
                 if not result.has_content:
                     logger.info(
@@ -465,12 +480,28 @@ class DoclingServiceAdapter:
             request.source_root,
         )
         chunks: list[ParsedChunk] = []
-        table_positions: dict[tuple[str, ...], int] = {}
-        for fallback_index, item in enumerate(payload.get("chunks") or []):
+        indexed: list[tuple[int, dict[str, Any]]] = []
+        seen_indices: set[int] = set()
+        raw_items = payload.get("chunks") or []
+        explicit_order = all(isinstance(item, dict) and "chunk_index" in item for item in raw_items)
+        for fallback_index, item in enumerate(raw_items):
             if not isinstance(item, dict):
-                continue
+                raise DoclingParserError("Docling chunks 包含非对象条目")
+            raw_index = item.get("chunk_index", fallback_index)
+            if isinstance(raw_index, bool) or not str(raw_index).isdigit():
+                raise DoclingParserError("Docling chunk_index 必须为非负整数")
+            index = int(raw_index)
+            if index in seen_indices:
+                raise DoclingParserError("Docling chunk_index 重复，无法确定顺序")
+            seen_indices.add(index)
+            indexed.append((index, item))
+        indexed.sort(key=lambda pair: pair[0])
+        previous_table_key: tuple[str, ...] = ()
+        previous_index: int | None = None
+        for chunk_index, item in indexed:
             content = str(item.get("text") or "").strip()
             if not content:
+                previous_table_key = ()
                 continue
             local_pages = tuple(
                 sorted(
@@ -483,7 +514,6 @@ class DoclingServiceAdapter:
             )
             pages = tuple(page + page_offset for page in local_pages)
             page = pages[0] if pages else None
-            chunk_index = item.get("chunk_index", fallback_index)
             page_label = "-".join(str(value) for value in pages) or "unknown"
             headings = tuple(
                 str(value).strip()
@@ -494,12 +524,14 @@ class DoclingServiceAdapter:
             contains_table = _MARKDOWN_TABLE_RE.search(content) or any(
                 "/tables/" in reference for reference in doc_items
             )
-            doc_type = "table" if contains_table else "text"
+            contains_image = any("/pictures/" in reference for reference in doc_items)
+            doc_type = "table" if contains_table else ("image" if contains_image else "text")
             metadata = dict(item.get("metadata") or {})
             metadata.update(
                 {
                     "doc_items": doc_items,
                     "num_tokens": item.get("num_tokens"),
+                    "reading_order_reliable": explicit_order,
                     **({"industry": industry} if industry else {}),
                 }
             )
@@ -531,13 +563,19 @@ class DoclingServiceAdapter:
                 parser_name="docling",
                 metadata=metadata,
             )
-            if preserve_tables and table_key and table_key in table_positions:
-                position = table_positions[table_key]
-                chunks[position] = _merge_table_chunks(chunks[position], chunk)
+            if previous_index is not None and chunk_index != previous_index + 1:
+                metadata["reading_order_reliable"] = False
+            # 合并仅限连续同表分片，不能把中间正文跨过表格移动位置。
+            if (
+                preserve_tables and table_key and table_key == previous_table_key
+                and previous_index is not None and chunk_index == previous_index + 1
+            ):
+                chunks[-1] = _merge_table_chunks(chunks[-1], chunk)
+                previous_index = chunk_index
                 continue
-            if preserve_tables and table_key:
-                table_positions[table_key] = len(chunks)
             chunks.append(chunk)
+            previous_table_key = table_key
+            previous_index = chunk_index
 
         if chunks:
             warnings: tuple[str, ...] = ()

@@ -4,8 +4,6 @@ from pathlib import Path
 
 import pytest
 
-import check_tables
-from knowledge.contracts import IngestionReport
 from knowledge.client import (
     HttpIngestionService,
     HttpRagService,
@@ -212,32 +210,3 @@ def test_client_config_rejects_non_remote_or_incomplete_modes(
 ) -> None:
     with pytest.raises(error_type, match=message):
         load_client_settings(environ)
-
-
-def test_build_script_closes_ingestion_service(monkeypatch) -> None:
-    class IngestionService:
-        async def ingest(self, relative_path: str) -> IngestionReport:
-            return IngestionReport(data_dir=relative_path, status="completed")
-
-    class Service:
-        def __init__(self) -> None:
-            self.closed = False
-
-        async def ingest(self, relative_path: str) -> IngestionReport:
-            return await IngestionService().ingest(relative_path)
-
-        async def close(self) -> None:
-            self.closed = True
-
-    service = Service()
-    monkeypatch.setattr(
-        check_tables,
-        "create_configured_ingestion_service",
-        lambda: service,
-    )
-
-    report = check_tables.build_vector_db("reports")
-
-    assert report["data_dir"] == "reports"
-    assert report["status"] == "completed"
-    assert service.closed is True

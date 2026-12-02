@@ -6,7 +6,7 @@ import asyncio
 import logging
 import threading
 
-from knowledge.contracts import KnowledgeDocument, StoredChunk
+from knowledge.contracts import KnowledgeDocument, StoredChunk, normalize_chunk_ids
 from knowledge.rag.infrastructure.chroma import validate_chroma_directory
 from knowledge.rag.contracts import ChunkStorePort, DocumentCorpusPort
 
@@ -75,6 +75,13 @@ class MigratingChunkCorpusAdapter:
     def list_documents(self) -> list[KnowledgeDocument]:
         self.prepare()
         return self._store.list_documents()
+
+    async def get_chunks_by_ids(self, chunk_ids: list[str] | tuple[str, ...]) -> list[StoredChunk]:
+        chunk_ids = normalize_chunk_ids(chunk_ids)
+        if not chunk_ids:
+            return []
+        await asyncio.to_thread(self.prepare)
+        return await self._store.get_chunks_by_ids(chunk_ids)
 
     async def list_chunks(
         self,

@@ -23,14 +23,15 @@
 |---|---|
 | 可信研究工作流 | 内置行业/市场研究 Skill，约束来源、时效、统计口径、预测版本和最终质检 |
 | 私有行业报告检索 | BM25 + 向量双路召回、RRF 融合、Cross-Encoder 精排 |
-| 来源追溯 | 尽量保留 `source_file`、`source_page` 和 `chunk_id` |
+| 来源追溯 | 尽量保留 `source_file`、`source_page`、`source_pages` 和 `chunk_id` |
+| 相邻正文补齐 | 在 Agent 模型输入中临时补充邻居，并对同轮多次检索的 Chunk 去重 |
 | 公开信息补充 | 通过 Web 搜索补充政策、标准、行业协会和其他时效性信息 |
 | 多格式交付 | 生成 Markdown、Word、Excel 等研究产物 |
-| 上下文管理 | 按预算对历史轮次执行 L0–L3 分级投影，保留有来源的证据 |
+| 上下文管理 | 从原始 State 派生有界轮次记忆，再按预算执行 L0–L3 投影；L0 也不等于完整原文 |
 | 会话持久化 | 支持 PostgreSQL、SQLite 和 Memory Checkpointer |
 | 服务接入 | 提供 Streamlit UI、FastAPI REST/SSE 和 MCP stdio |
 | 安全与观测 | API Key、限流、每日 Token 预算、Prometheus 指标和成本统计 |
-| 离线评测 | FakeAgent/fakeredis 回归测试，以及 RAGAS 与检索指标管道 |
+| 测试与评测 | FakeAgent/fakeredis 离线回归；真实检索、回答生成与 RAGAS 另行运行 |
 
 ## 典型场景
 
@@ -54,19 +55,23 @@
 
 ## 系统架构
 
-![Architecture](img_1.png)
-
 ```mermaid
 flowchart LR
-    U[User] --> UI[Streamlit / FastAPI]
-    UI --> A[LangGraph ReAct Agent]
+    U[User] --> WEBUI[React Frontend]
+    WEBUI --> API[FastAPI]
+    U --> ST[Streamlit]
+    API --> A[LangGraph ReAct Agent]
+    ST --> A
 
     A --> SK[Research Skill]
     A --> RAG[RAG Tool]
     A --> WEB[Web Search]
     A --> OUT[Word / Excel / Markdown]
+    A --> CTX[Model Input Context]
+    CTX -->|Read Neighbor IDs| KS
 
     RAG --> KS[Knowledge Service]
+    MCP[MCP stdio] --> KS
     KS --> RET[BM25 + Vector + RRF + Reranker]
     RET --> CH[(Chroma)]
     RET --> CS[(Chunk Store)]
@@ -83,9 +88,12 @@ flowchart LR
   → LangGraph ReAct 循环
   → RAG / Web / 文档工具
   → 证据整理与失败恢复
-  → 无工具 finalize_model
+  → call_model 直接作答；或达到执行边界后进入无工具 finalize_model
   → 返回回答、来源、工具轨迹和用量
 ```
+
+`finalize_model` 是预算耗尽等收口场景的独立节点，不是每次回答都会经过的额外模型调用。
+MCP 直接提供 Knowledge Service 的查询能力，不经过 Agent 的研究循环或临时邻居补齐。
 
 架构边界、依赖方向和运行时策略见
 [架构说明](docs/architecture.md) 与
@@ -99,9 +107,12 @@ flowchart LR
 
 ```powershell
 git clone https://github.com/lihaibohhh/ReAct-RAG-Agent.git
-cd ReAct-RAG-Agent/src
+cd ReAct-RAG-Agent
 conda run -n new_agent python -m pip install -e . --group dev
 ```
+
+以下命令均在包含 `pyproject.toml`、`README.md` 和 `docker-compose.yml` 的项目根目录执行。
+若代码被放在其他仓库的 `src/` 子目录，应进入该子目录；不应额外进入不存在的 `src/`。
 
 ### 2. 配置
 
@@ -122,10 +133,13 @@ RAG_RUNTIME_MODE=remote
 KNOWLEDGE_SERVICE_URL=http://127.0.0.1:8001
 KNOWLEDGE_SERVICE_API_KEY=replace-with-a-random-secret
 
-CHECKPOINT_BACKEND=postgres
-POSTGRES_DB_URL=postgresql://user:password@127.0.0.1:5432/finance_agent
+CHECKPOINT_BACKEND=sqlite
+CHECKPOINT_DB_PATH=./data/agent-state/agent_checkpoints.sqlite3
 REDIS_URL=redis://127.0.0.1:6379/0
 ```
+
+Tavily 用于启用联网搜索时；PostgreSQL 是可选后端，Compose 不会自动部署 PostgreSQL。
+需要它时设置 `CHECKPOINT_BACKEND=postgres` 并配置连接串；容器访问宿主数据库的方式见部署指南。
 
 不要提交包含真实密钥的 `.env`。完整参数说明见
 [配置指南](docs/configuration.md)。
@@ -133,7 +147,7 @@ REDIS_URL=redis://127.0.0.1:6379/0
 ### 3. Docker Compose 启动
 
 ```powershell
-docker compose config
+docker compose config --quiet
 docker compose build knowledge-service agent-app agent-web
 docker compose up -d redis knowledge-service agent-api agent-web
 docker compose ps
@@ -142,7 +156,7 @@ docker compose ps
 服务地址：
 
 - React 演示前端：`http://localhost:3000`
-- Streamlit：`http://localhost:8501`
+- Streamlit（可选，另执行 `docker compose up -d agent-app`）：`http://localhost:8501`
 - FastAPI Swagger：`http://localhost:8010/docs`
 - Knowledge Service 就绪检查：`http://localhost:8001/api/v1/health/ready`
 
@@ -151,7 +165,13 @@ docker compose ps
 
 ### 4. 本地启动
 
+Agent 本地启动仍需可用的远程 Knowledge Service。也可单独启动本地 Knowledge 进程，
+但不要与容器同时打开相同存储目录：
+
 ```powershell
+# Knowledge Service（设置其 Redis、模型缓存和语料配置后）
+conda run -n new_agent python -m uvicorn knowledge.server:app --host 127.0.0.1 --port 8001
+
 # Streamlit
 conda run -n new_agent python -m streamlit run scripts/streamlit_app.py
 
@@ -162,7 +182,32 @@ conda run -n new_agent python -m uvicorn api.main:app --host 0.0.0.0 --port 8000
 conda run -n new_agent python mcp_rag_server.py
 ```
 
+## 检索结果、邻居与历史记忆
+
+Agent 的 RAG 工具目前请求 Top-3。构造模型输入时，每次 RAG 最多临时补充 6 个相邻正文，
+支持跨页；同一用户轮次内按 `chunk_id` 去重。位置相邻不保证主题相同，表格和其他已识别
+非正文会断链；图表坐标被解析为正文时仍可能进入邻居。
+
+| 层次 | 保存或发送的内容 |
+|---|---|
+| Knowledge Service 查询 | 原始 Top-K，正文默认截取前 800 字符、超出追加省略标记；按 ID 接口可读完整 Chunk |
+| Redis 查询缓存 | 只缓存原始 Top-K 中自身重排分数达到 `CACHE_MIN_SCORE` 的 Chunk；命中可少于 K |
+| Checkpoint 工具消息 | 各次原始 Top-K，经工具入 State 的字符限幅；不保存临时邻居正文 |
+| 当次模型输入 | 临时邻居、同轮去重结果和预算投影；不回写原始 ToolMessage |
+| 历史轮次记忆 | 原始回答与有界的原始命中摘录；目前每轮最多 3 条 RAG 摘录，每条最多 600 字符 |
+
+不同查询的 Redis 项可以跨多轮检索共存，受 TTL 和容量策略限制，不会只保留最后一次查询。
+`source_pages` 表示多页来源，`page` / `source_page` 保留兼容；旧记录缺少多页信息时不会自动修复。
+L0 历史也有固定证据上限，不等于全部原文；当前没有按本轮问题自动筛选历史主题，跨用户轮次
+的证据正文也没有统一去重。历史回答中的引用不代表本轮重新读取或核验了原文。
+
+邻居字段需要重新解析后写入，重新执行增量建库通常不会处理内容哈希未变的 PDF。
+完整规则、ID 查询与重建边界见[架构说明](docs/architecture.md)，
+缓存和上下文取舍见[设计取舍](docs/design-decisions.md)。
+
 ## API 示例
+
+以下 curl 示例使用本地进程的 8000 端口；使用上述 Compose 服务时改为 8010。
 
 非流式调用：
 
@@ -184,7 +229,9 @@ token | answer_commit | tool_call | tool_result | usage | done | error
 
 `token` 用于实时展示普通 Agent 输出；`answer_commit` 携带经过最终校验的完整回答，客户端应以覆盖方式应用，避免被丢弃的 finalizer 候选进入界面。
 
-项目同时在 `api/client.py` 提供轻量异步客户端，调用方无需自行解析 HTTP 和 SSE：
+项目同时在 `api/client.py` 提供轻量异步客户端。`stream_text` 适合仅消费增量文本；
+需要与前端一致地覆盖最终回答、展示工具轨迹和用量时，应使用 `stream_events` 处理
+`answer_commit` 等事件：
 
 ```python
 import asyncio
@@ -211,7 +258,7 @@ asyncio.run(main())
 健康检查与指标：
 
 ```bash
-curl http://localhost:8000/health
+curl http://localhost:8000/api/v1/health
 curl http://localhost:8000/api/v1/metrics
 ```
 
@@ -223,6 +270,9 @@ curl http://localhost:8000/api/v1/metrics
 conda run -n new_agent python -m pytest tests/api -q
 conda run -n new_agent python -m pytest tests/test_skills.py -q
 ```
+
+邻居、跨 RAG 去重、多页引用与缓存边界的专项回归，以及真实对话的 LangSmith 验收步骤，
+见[评测指南](docs/evaluation.md)。离线测试通过不代表已完成真实模型质量或延迟验收。
 
 RAG 数据集生成、确定性检索评测和 RAGAS 流程见
 [评测指南](docs/evaluation.md)。真实评测可能访问模型并产生费用。
@@ -268,6 +318,10 @@ src/
 
 - 私有知识库目前覆盖半导体、能源金属、电力、教育、房地产开发、汽车零部件、互联网电商和医疗服务八个行业目录。
 - 图表主导型行业报告仍需要进一步增强多模态抽取能力。
+- 当前本地 PDF 短行过滤可能误删少于 3 个字符的正文行；图表文字也可能被归类为 `text`。
+- CPU 重排可能占据主要检索耗时；工具默认等待 150 秒，超时不等于服务端计算已经停止。
+- 历史证据按出现顺序取有限条目，目录可能挤占正文；不能依赖历史回答替代原文核验。
+- 空正文异常输入的去重容错、预算裁剪后的去重关联字段保留仍待补齐，正常链路已有空正文过滤。
 - 自动生成的评测问题和无答案样本必须经过人工审核。
 - 本地默认配置面向开发与演示；公网部署需要额外配置 HTTPS、密钥轮换和网络隔离。
 - 任何研究报告都需要对关键数字、时间、来源和结论进行人工复核。

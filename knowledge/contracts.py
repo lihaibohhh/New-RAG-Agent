@@ -11,6 +11,15 @@ class KnowledgeValidationError(ValueError):
     """Knowledge Service 请求参数不符合公共契约。"""
 
 
+def normalize_chunk_ids(chunk_ids: list[str] | tuple[str, ...]) -> tuple[str, ...]:
+    """限制一次原文批量读取，保留请求顺序并去重。"""
+    if not isinstance(chunk_ids, (list, tuple)) or len(chunk_ids) > 100:
+        raise KnowledgeValidationError("chunk_ids 必须为最多 100 个 ID 的列表")
+    if any(not isinstance(value, str) or not value.strip() or len(value) > 1024 for value in chunk_ids):
+        raise KnowledgeValidationError("Chunk ID 必须为非空且不超过 1024 字符的字符串")
+    return tuple(dict.fromkeys(chunk_ids))
+
+
 _CORE_METADATA_KEYS = frozenset(
     {
         "source",
@@ -261,6 +270,10 @@ class RetrievedChunk:
     score: float | None = None
     doc_type: str | None = None
     industry: str | None = None
+    source_pages: tuple[int, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "source_pages", _page_tuple(self.source_pages))
 
     def to_dict(self) -> dict[str, Any]:
         """转换为协议层可直接序列化的平铺结构。"""
@@ -273,6 +286,8 @@ class RetrievedChunk:
             value = getattr(self, key)
             if value not in (None, ""):
                 item[key] = value
+        if self.source_pages:
+            item["source_pages"] = list(self.source_pages)
         return item
 
 
@@ -387,6 +402,7 @@ __all__ = [
     "IngestionReport",
     "KnowledgeDocument",
     "KnowledgeValidationError",
+    "normalize_chunk_ids",
     "RagHealthStatus",
     "RetrievedChunk",
     "RetrievalResult",

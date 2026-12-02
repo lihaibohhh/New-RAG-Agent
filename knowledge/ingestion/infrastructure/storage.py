@@ -102,8 +102,10 @@ class ChromaVectorWriterAdapter:
 
         batch_meta = {"batch_label": batch_label, "chunk_count": len(documents)}
         texts = [document.content for document in documents]
+        logger.info("[INGESTION] 开始生成向量 batch=%s chunks=%s", batch_label, len(documents))
         with timer("T3_embedding", meta=batch_meta):
             vectors = self._embeddings.embed_documents(texts)
+        logger.info("[INGESTION] 开始写入向量库 batch=%s chunks=%s", batch_label, len(documents))
         with timer("T4_chroma_write", meta=batch_meta):
             self._vectorstore._collection.upsert(
                 ids=[

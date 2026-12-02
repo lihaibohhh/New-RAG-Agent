@@ -47,7 +47,11 @@ async def cache_context():
 @pytest.mark.parametrize("empty", [False, True])
 async def test_exact_hit_reports_id_without_computing_similarity(cache_context, empty):
     cache, _, embedding = cache_context
-    documents = [] if empty else [KnowledgeDocument(content="缓存证据")]
+    documents = (
+        []
+        if empty
+        else [KnowledgeDocument(content="缓存证据", metadata={"score": 0.99})]
+    )
     await cache.set("原问题", documents, top_score=0.99)
     embedding.calls.clear()
 
@@ -61,9 +65,11 @@ async def test_exact_hit_reports_id_without_computing_similarity(cache_context, 
 
 
 @pytest.mark.asyncio
-async def test_semantic_hit_reports_cached_query_id_and_actual_similarity(cache_context):
+async def test_semantic_hit_reports_cached_query_id_and_actual_similarity(
+    cache_context,
+):
     cache, _, _ = cache_context
-    documents = [KnowledgeDocument(content="缓存证据")]
+    documents = [KnowledgeDocument(content="缓存证据", metadata={"score": 0.99})]
     await cache.set("原问题", documents, top_score=0.99)
 
     result = await cache.get("相近问题")
@@ -83,7 +89,11 @@ async def test_miss_retains_actual_similarity_without_claiming_a_match(
     cache_context, query, expected
 ):
     cache, _, _ = cache_context
-    await cache.set("原问题", [KnowledgeDocument(content="证据")], top_score=0.99)
+    await cache.set(
+        "原问题",
+        [KnowledgeDocument(content="证据", metadata={"score": 0.99})],
+        top_score=0.99,
+    )
 
     result = await cache.get(query)
 
@@ -98,8 +108,12 @@ async def test_miss_retains_actual_similarity_without_claiming_a_match(
 async def test_missing_or_invalid_vectors_have_no_similarity(cache_context, state):
     cache, redis_client, _ = cache_context
     if state != "empty":
-        await cache.set("原问题", [KnowledgeDocument(content="证据")], top_score=0.99)
-        vector_key = "rag:v2:semantic:vec:" + query_id("原问题")
+        await cache.set(
+            "原问题",
+            [KnowledgeDocument(content="证据", metadata={"score": 0.99})],
+            top_score=0.99,
+        )
+        vector_key = "rag:v3:semantic:vec:" + query_id("原问题")
         if state == "expired_vector":
             await redis_client.delete(vector_key)
         else:
@@ -119,8 +133,12 @@ async def test_failed_result_read_preserves_score_without_claiming_hit(
     cache_context, monkeypatch, state
 ):
     cache, redis_client, _ = cache_context
-    await cache.set("原问题", [KnowledgeDocument(content="证据")], top_score=0.99)
-    result_key = "rag:v2:semantic:res:" + query_id("原问题")
+    await cache.set(
+        "原问题",
+        [KnowledgeDocument(content="证据", metadata={"score": 0.99})],
+        top_score=0.99,
+    )
+    result_key = "rag:v3:semantic:res:" + query_id("原问题")
     if state == "expired_result":
         await redis_client.delete(result_key)
     elif state == "corrupt_result":
@@ -141,14 +159,57 @@ async def test_failed_result_read_preserves_score_without_claiming_hit(
 @pytest.mark.asyncio
 async def test_concurrent_lookups_keep_diagnostics_separate(cache_context):
     cache, _, _ = cache_context
-    await cache.set("原问题", [KnowledgeDocument(content="证据")], top_score=0.99)
-
-    hit, miss = await asyncio.gather(
-        cache.get("相近问题"), cache.get("不同问题")
+    await cache.set(
+        "原问题",
+        [KnowledgeDocument(content="证据", metadata={"score": 0.99})],
+        top_score=0.99,
     )
+
+    hit, miss = await asyncio.gather(cache.get("相近问题"), cache.get("不同问题"))
 
     assert hit.cache_tier == "semantic"
     assert hit.best_similarity == pytest.approx(0.96)
     assert miss.cache_tier is None
     assert miss.matched_query_id is None
     assert miss.best_similarity == pytest.approx(0.9)
+
+
+@pytest.mark.asyncio
+async def test_each_chunk_score_controls_cache_and_multiple_queries_coexist(
+    cache_context,
+):
+    cache, _, _ = cache_context
+    documents = [
+        KnowledgeDocument(
+            content=f"正文-{i}", metadata={"chunk_id": str(i), "score": score}
+        )
+        for i, score in enumerate((0.9, 0.49, 0.5))
+    ]
+    # 最高分参数不代替单块 score；即使 top_score 为 0，已评分合格块仍可缓存。
+    await cache.set("原问题", documents, top_score=0.0)
+    second = [
+        KnowledgeDocument(
+            content="另一轮结果", metadata={"chunk_id": "other", "score": 0.8}
+        )
+    ]
+    await cache.set("不同问题", second, top_score=0.99)
+    first_hit = await cache.get("原问题")
+    second_hit = await cache.get("不同问题")
+    assert [doc.metadata.chunk_id for doc in first_hit.documents] == ["0", "2"]
+    assert second_hit.documents == second
+    assert first_hit.cache_tier == second_hit.cache_tier == "exact"
+
+
+@pytest.mark.asyncio
+async def test_highest_score_does_not_admit_unscored_or_invalid_chunks(cache_context):
+    cache, redis_client, _ = cache_context
+    docs = [
+        KnowledgeDocument(content="缺失分数"),
+        *[
+            KnowledgeDocument(content="无效/低分", metadata={"score": score})
+            for score in (0.49, float("nan"), float("inf"))
+        ],
+    ]
+    await cache.set("原问题", docs, top_score=0.999)
+    assert (await cache.get("原问题")).documents is None
+    assert not [key async for key in redis_client.scan_iter("rag:v3:*")]

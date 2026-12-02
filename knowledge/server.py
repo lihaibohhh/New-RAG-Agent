@@ -11,7 +11,7 @@ from typing import Any, Callable
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 
-from knowledge.contracts import KnowledgeValidationError
+from knowledge.contracts import KnowledgeValidationError, normalize_chunk_ids
 from knowledge.runtime import KnowledgeServices, create_knowledge_services
 from knowledge.services import IngestionService, RagService
 from knowledge.settings import KnowledgeServiceSettings, KnowledgeSettings
@@ -245,7 +245,18 @@ def create_app(
         source_file: str | None = None,
         offset: int = Query(default=0, ge=0),
         limit: int = Query(default=500, ge=1, le=1000),
+        chunk_ids: list[str] | None = Query(default=None, max_length=100),
     ) -> dict[str, Any]:
+        if chunk_ids is not None:
+            if source_file is not None or offset:
+                raise HTTPException(status_code=400, detail="按 ID 读取不能同时指定来源或分页偏移")
+            identifiers = normalize_chunk_ids(chunk_ids)
+            items = await rag_service(request).get_chunks_by_ids(identifiers)
+            found = {item.chunk_id for item in items}
+            return stored_chunk_page_to_payload(
+                items, offset=0, limit=len(identifiers), has_more=False,
+                missing_chunk_ids=[identifier for identifier in identifiers if identifier not in found],
+            )
         items = await rag_service(request).read_chunks(
             source_file=source_file,
             offset=offset,

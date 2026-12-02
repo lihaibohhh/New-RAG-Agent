@@ -195,7 +195,10 @@ def extract_one_pdf(
 
     chunks = _fetch_chunks_from_knowledge_base(pdf_path, admin_service)
     if not chunks:
-        print(f"  ✗ Chroma 中未找到该文件的 chunks，请先运行 build_vector_db() ({filename})")
+        print(
+            f"  ✗ 知识库中未找到该文件的 chunks，请先通过 Knowledge Service 的 "
+            f"POST /api/v1/ingestions 接口建库 ({filename})"
+        )
         return 0
 
     inserted = 0

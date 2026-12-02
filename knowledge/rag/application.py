@@ -124,7 +124,7 @@ class RetrievalApplicationService:
         if cache_enabled:
             stage_started = time.perf_counter()
             await self._cache.set(
-                request.query, documents, top_score=float(top_score or 0.0)
+                request.query, documents[: request.top_k], top_score=float(top_score or 0.0)
             )
             timings["cache_set"] = round(time.perf_counter() - stage_started, 4)
 
@@ -423,6 +423,7 @@ def build_chunks(
                 score=metadata.retrieval_score,
                 doc_type=metadata.doc_type,
                 industry=metadata.industry,
+                source_pages=metadata.source_pages,
             )
         )
     return tuple(chunks)

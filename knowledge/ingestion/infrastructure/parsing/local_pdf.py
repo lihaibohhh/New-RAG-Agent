@@ -198,19 +198,12 @@ def _filter_header_footer(
 
 
 def _detect_and_sort_columns(blocks: list, page_width: float) -> list:
-    """
-    检测单栏 / 双栏布局，并按正确阅读顺序重排 blocks。
-
-    双栏判定逻辑：
-      1. 统计所有块的 x 起点，若左右两侧均有块且中间存在明显空白带
-         （宽度 > page_width * _COL_GAP_RATIO），则视为双栏。
-      2. 双栏时：先按 y 排序左栏，再按 y 排序右栏，左栏内容在前。
-    """
+    """正文和表格统一排序；跨栏元素分隔阅读带，带内先左栏后右栏。"""
     if not blocks:
         return blocks
 
     mid = page_width / 2
-    left_blocks = [b for b in blocks if b["bbox"][0] < mid]
+    left_blocks = [b for b in blocks if b["bbox"][2] <= mid]
     right_blocks = [b for b in blocks if b["bbox"][0] >= mid]
 
     # 双栏判断：两侧均有内容，且中间有明显空白带
@@ -223,10 +216,27 @@ def _detect_and_sort_columns(blocks: list, page_width: float) -> list:
             is_two_col = True
 
     if is_two_col:
-        # 各栏内按 y 坐标（行号）排序
-        left_sorted = sorted(left_blocks,  key=lambda b: b["bbox"][1])
-        right_sorted = sorted(right_blocks, key=lambda b: b["bbox"][1])
-        return left_sorted + right_sorted
+        spanning = sorted(
+            [b for b in blocks if b["bbox"][0] < mid < b["bbox"][2]],
+            key=lambda b: b["bbox"][1],
+        )
+        pending = left_blocks + right_blocks
+        result = []
+        for span in spanning:
+            above = [b for b in pending if b["bbox"][3] <= span["bbox"][1]]
+            overlapping = [
+                b for b in pending
+                if b not in above and b["bbox"][1] < span["bbox"][3]
+            ]
+            result.extend(sorted(above, key=lambda b: (b["bbox"][0] >= mid, b["bbox"][1])))
+            # 跨栏元素与窄栏元素重叠时只给出稳定展示顺序，不生成邻居。
+            if overlapping:
+                result.extend({**b, "reading_order_reliable": False} for b in overlapping)
+                span = {**span, "reading_order_reliable": False}
+            result.append(span)
+            pending = [b for b in pending if b not in above and b not in overlapping]
+        result.extend(sorted(pending, key=lambda b: (b["bbox"][0] >= mid, b["bbox"][1])))
+        return result
     else:
         # 单栏：整体按 y 排序即可
         return sorted(blocks, key=lambda b: b["bbox"][1])
@@ -250,19 +260,61 @@ def _extract_text_blocks_fitz(fitz_page, table_bboxes: list) -> List[dict]:
     for block in raw_dict.get("blocks", []):
         if block.get("type") != 0:          # type=1 是图片块，跳过
             continue
-        bbox = tuple(block["bbox"])          # (x0, y0, x1, y1)
-        if _is_in_table(bbox, table_bboxes):
-            continue                         # 表格内文字交给 pdfplumber
-
-        lines_text = []
+        # 行级坐标避免一个大文字块横跨表格，导致表前/表后正文提前拼接。
         for line in block.get("lines", []):
+            bbox = tuple(line.get("bbox", block["bbox"]))
+            if _is_in_table(bbox, table_bboxes):
+                continue
             line_str = "".join(s["text"] for s in line.get("spans", []))
-            lines_text.append(line_str)
-        text = "\n".join(lines_text).strip()
-
-        if len(text) >= _MIN_BLOCK_CHARS:
-            result.append({"text": text, "bbox": bbox})
+            if line_str.strip():
+                result.append({"text": line_str.strip(), "bbox": bbox})
     return result
+
+
+def _chunk_page_elements(
+    elements: list[dict], *, splitter: Any, tokenizer: Any,
+    filename: str, file_path: str, page: int, industry: str | None,
+    reliable: bool = True,
+) -> list[Document]:
+    """仅在连续正文区段内分块；表格和不可靠元素均结束当前区段。"""
+    documents: list[Document] = []
+    pending: list[str] = []
+    text_index = 0
+    common = {"source": file_path, "page": page, **({"industry": industry} if industry else {})}
+
+    def flush() -> None:
+        nonlocal text_index
+        if not pending:
+            return
+        for text in splitter.split_text("\n".join(pending)):
+            if not text.strip():
+                continue
+            documents.append(Document(page_content=text.strip(), metadata={
+                **common, "doc_type": "text",
+                "chunk_id": f"{filename}::page_{page}::chunk_{text_index}",
+                "num_tokens": _token_count(tokenizer, text.strip()),
+                "reading_order_reliable": reliable,
+            }))
+            text_index += 1
+        pending.clear()
+
+    for element in elements:
+        document = element.get("document")
+        if document is not None:
+            flush()
+            document.metadata["reading_order_reliable"] = reliable and element.get("reading_order_reliable", True)
+            documents.append(document)
+        elif element.get("reading_order_reliable", True):
+            pending.append(element["text"])
+        else:
+            flush()
+            pending.append(element["text"])
+            start = len(documents)
+            flush()
+            for item in documents[start:]:
+                item.metadata["reading_order_reliable"] = False
+    flush()
+    return documents
 
 
 # ──────────────────────────────────────────────
@@ -322,7 +374,14 @@ def load_pdf_with_layout(
         )
         from langchain_community.document_loaders import PyPDFLoader
 
-        return splitter.split_documents(PyPDFLoader(file_path).load())
+        documents = splitter.split_documents(PyPDFLoader(file_path).load())
+        for index, document in enumerate(documents):
+            document.metadata.update(
+                page=int(document.metadata.get("page", 0)) + 1,
+                chunk_id=f"{filename}::local_{index:06d}",
+                doc_type="text", reading_order_reliable=False,
+            )
+        return documents
 
     if not has_pdfplumber:
         warnings.warn(
@@ -359,6 +418,8 @@ def load_pdf_with_layout(
 
             # ── Step 1：表格区域 & 表格内容（pdfplumber） ────────────
             table_bboxes: List[tuple] = []
+            table_elements: list[dict] = []
+            order_reliable = has_pdfplumber and plumber_ctx is not None
             if plumber_ctx is not None:
                 try:
                     plumber_page = plumber_ctx.pages[page_num]
@@ -366,6 +427,7 @@ def load_pdf_with_layout(
                     found_tables = list(plumber_page.find_tables())
 
                     if abs(plumber_h - page_h) > _COORD_TOLERANCE:
+                        order_reliable = False
                         warnings.warn(
                             f"⚠️  [local_pdf] '{filename}' 第 {human_page_num} 页坐标系不一致 "
                             f"(fitz={page_h:.1f}, plumber={plumber_h:.1f})，跳过表格区域剔除。",
@@ -395,7 +457,7 @@ def load_pdf_with_layout(
                                 tokenizer_limit,
                             )
                         chunk_id = f"{filename}::page_{human_page_num}::table_{t_idx}"
-                        all_docs.append(Document(
+                        document = Document(
                             page_content=md,
                             metadata={
                                 "source":   file_path,
@@ -406,7 +468,10 @@ def load_pdf_with_layout(
                                 "embedding_token_limit_exceeded": exceeds_limit,
                                 **({"industry": industry} if industry else {}),  # ← None 时不写入该字段
                             },
-                        ))
+                        )
+                        table_elements.append({
+                            "text": md, "bbox": tuple(table.bbox), "document": document,
+                        })
                 except Exception as e:
                     # 当前页表格提取失败，降级：清空 bbox，PyMuPDF 正文提取不受影响
                     warnings.warn(
@@ -416,39 +481,24 @@ def load_pdf_with_layout(
                         stacklevel=2,
                     )
                     table_bboxes = []
+                    order_reliable = False
 
             # ── Step 2：文字块提取（PyMuPDF，排除表格区域） ──────────
             raw_blocks = _extract_text_blocks_fitz(fitz_page, table_bboxes)
 
             # ── Step 3：版面分析 ──────────────────────────────────────
-            blocks = _filter_header_footer(raw_blocks, page_h)
+            blocks = _filter_header_footer(raw_blocks + table_elements, page_h)
             blocks = _detect_and_sort_columns(blocks, page_w)
 
             if not blocks:
                 continue
 
-            # ── Step 4：合并文字 → 分块 ───────────────────────────────
-            page_text = "\n".join(b["text"] for b in blocks).strip()
-            if not page_text:
-                continue
-
-            text_chunks = splitter.split_text(page_text)
-            for c_idx, chunk_text in enumerate(text_chunks):
-                chunk_text = chunk_text.strip()
-                if not chunk_text:
-                    continue
-                chunk_id = f"{filename}::page_{human_page_num}::chunk_{c_idx}"
-                all_docs.append(Document(
-                    page_content=chunk_text,
-                    metadata={
-                        "source":   file_path,
-                        "page":     human_page_num,
-                        "chunk_id": chunk_id,
-                        "doc_type": "text",
-                        "num_tokens": _token_count(tokenizer, chunk_text),
-                        **({"industry": industry} if industry else {}),  # ← None 时不写入该字段
-                    },
-                ))
+            # 正文分块不能跨越表格；表格位于真实阅读位置。
+            all_docs.extend(_chunk_page_elements(
+                blocks, splitter=splitter, tokenizer=tokenizer,
+                filename=filename, file_path=file_path, page=human_page_num,
+                industry=industry, reliable=order_reliable,
+            ))
 
     finally:
         fitz_doc.close()
@@ -532,6 +582,7 @@ class LocalPdfParserAdapter:
                     parser_name="local",
                     metadata={
                         **metadata,
+                        "reading_order_reliable": metadata.get("reading_order_reliable", False),
                         **({"industry": industry} if industry else {}),
                     },
                 )

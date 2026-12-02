@@ -6,6 +6,9 @@ from dataclasses import dataclass
 from enum import Enum
 from types import MappingProxyType
 from typing import Callable, Mapping
+from collections.abc import Awaitable, Sequence
+
+from knowledge.contracts import StoredChunk
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.tools import BaseTool
@@ -42,6 +45,7 @@ class AgentDependencies:
     cost_estimator: CostEstimator | None = None
     model_context_window_tokens: int | None = None
     reserved_completion_tokens: int = 8192
+    chunk_reader: Callable[[list[str]], Awaitable[Sequence[StoredChunk]]] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.config, AgentContext):

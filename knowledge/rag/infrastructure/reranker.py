@@ -1,10 +1,12 @@
 """Cross-Encoder 精排实现。"""
+
 from __future__ import annotations
 
 import asyncio
 import logging
 import threading
 import time
+from dataclasses import replace
 from typing import Any
 
 from knowledge.contracts import KnowledgeDocument
@@ -101,14 +103,18 @@ class RerankerProviderAdapter:
 
     async def warmup(self) -> None:
         model = await asyncio.to_thread(self._get_model)
-        _, queue_wait, inference_elapsed, pending, _batch_count = (
-            await asyncio.to_thread(
-                _score_with_gate,
-                model,
-                [("知识库检索预热", "这是用于初始化精排模型计算图的预热文本。")],
-                self._gate,
-                self._batch_size,
-            )
+        (
+            _,
+            queue_wait,
+            inference_elapsed,
+            pending,
+            _batch_count,
+        ) = await asyncio.to_thread(
+            _score_with_gate,
+            model,
+            [("知识库检索预热", "这是用于初始化精排模型计算图的预热文本。")],
+            self._gate,
+            self._batch_size,
         )
         logger.info(
             "[RAG] Reranker warmup queue_wait=%.3fs inference=%.3fs pending=%s",
@@ -130,14 +136,18 @@ class RerankerProviderAdapter:
         try:
             model = await asyncio.to_thread(self._get_model)
             pairs = [(query, document.content) for document in documents]
-            scores, queue_wait, inference_elapsed, pending, batch_count = (
-                await asyncio.to_thread(
-                    _score_with_gate,
-                    model,
-                    pairs,
-                    self._gate,
-                    self._batch_size,
-                )
+            (
+                scores,
+                queue_wait,
+                inference_elapsed,
+                pending,
+                batch_count,
+            ) = await asyncio.to_thread(
+                _score_with_gate,
+                model,
+                pairs,
+                self._gate,
+                self._batch_size,
             )
             logger.info(
                 "[RAG] Reranker scored pairs=%s batches=%s batch_size=%s "
@@ -172,7 +182,16 @@ class RerankerProviderAdapter:
                         score > threshold,
                     )
             return (
-                [document for _, document in filtered[:top_n]],
+                [
+                    KnowledgeDocument(
+                        content=document.content,
+                        metadata=replace(
+                            document.metadata, retrieval_score=float(score)
+                        ),
+                        document_id=document.document_id,
+                    )
+                    for score, document in filtered[:top_n]
+                ],
                 filtered[0][0],
             )
         except Exception as exc:
@@ -182,7 +201,14 @@ class RerankerProviderAdapter:
                 type(exc).__name__,
                 exc,
             )
-            return documents[:top_n], 0.0
+            return [
+                KnowledgeDocument(
+                    content=document.content,
+                    metadata=replace(document.metadata, retrieval_score=None),
+                    document_id=document.document_id,
+                )
+                for document in documents[:top_n]
+            ], 0.0
 
     async def close(self) -> None:
         """Release the runtime's strong reference to the model."""

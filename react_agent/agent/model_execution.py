@@ -18,6 +18,7 @@ from react_agent.agent.context_management.budgeting import (
     observe_token_estimate,
     token_estimate_calibration,
 )
+from react_agent.agent.context_management.neighbors import expand_neighbor_context
 from react_agent.agent.contracts.dependencies import AgentDependencies
 from react_agent.agent.contracts.state import State
 from react_agent.agent.prompts import (
@@ -117,9 +118,10 @@ async def invoke_chat_model(
         context_window_tokens=dependencies.model_context_window_tokens,
         token_estimate_multiplier=calibration.multiplier,
     )
+    context_state = await expand_neighbor_context(state, dependencies)
     if context_kind == "finalizer":
         model_context = build_finalization_context(
-            state,
+            context_state,
             agent_config,
             system_prompt=system_prompt,
             directive=directive,
@@ -127,7 +129,7 @@ async def invoke_chat_model(
         )
     else:
         model_context = build_model_context(
-            state,
+            context_state,
             agent_config,
             system_prompt=system_prompt,
             directive=directive,

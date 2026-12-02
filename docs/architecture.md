@@ -6,7 +6,7 @@
 ## 总体结构
 
 ```text
-Streamlit / FastAPI / MCP
+React → FastAPI / Streamlit
           │
           ▼
 Application Runtime
@@ -19,9 +19,12 @@ Application Runtime
 Knowledge Service HTTP API
     ├── RagService
     └── IngestionService
+
+MCP stdio → HTTP Client → Knowledge Service
 ```
 
-Agent 负责研究编排、工具选择、上下文和会话；Knowledge Service 是在线知识库资源的
+Agent 负责研究编排、工具选择、上下文和会话；MCP 独立连接 Knowledge Service，不加载
+Agent 图、会话 Checkpointer 或行业研究 Skill。Knowledge Service 是在线知识库资源的
 唯一所有者，负责检索、建库、预热和缓存失效。
 
 ## Agent 与会话
@@ -41,7 +44,8 @@ Agent 负责研究编排、工具选择、上下文和会话；Knowledge Service
 | `agent_tools/` | 独立工具适配器、工具配置与共享结果协议，不反向依赖 Agent |
 
 Agent 不根据具体工具名制定策略。组合根将工具名称映射为知识检索、Web 搜索等稳定
-能力；`agent_tools/contracts/` 再把工具信封标准化为 Agent 可消费的检索结果。工具
+能力；`agent_tools/contracts/` 定义共享信封，`agent_tools/rag.py` 构造 RAG 结果，
+`react_agent/agent/tool_flow/` 解读并限幅检索正文。工具
 改名、来源字段兼容和原始 JSON 层级变化因此收口在 Runtime 与工具协议边界。
 
 `AgentService` 不负责历史管理；`ConversationService` 不负责对话执行。FastAPI 的
@@ -63,6 +67,10 @@ prepare_turn
   → call_model / finalize_model
 ```
 
+`call_model` 返回无工具调用的回答时可以直接结束。只有执行预算、连续未命中等终止条件
+触发时才进入独立 `finalize_model`；有悬空工具调用时先经 `close_pending_tool_calls` 闭合。
+这两条路径不是固定的“规划模型 + 总结模型”两次调用。
+
 Skill 只在当前用户轮中选择和注入，不扩大 Runtime 已注册的工具权限。用户需要在同一轮
 明确提出研究和报告交付要求。
 
@@ -80,8 +88,30 @@ Skill 只在当前用户轮中选择和注入，不扩大 Runtime 已注册的�
 - 历史按完整用户轮次裁剪，避免拆散 tool call/tool result。
 - RAG 工具正文可被投影或截断，但来源、页码和 chunk ID 尽量保留。
 - 当前轮证据按 `chunk_id` 合并为有界证据索引。
-- 跨轮来源索引不复制全文，只保存查询和溯源信息。
+- 跨轮来源索引只保存查询和溯源；逐轮历史记忆还可包含原始命中的有界正文摘录。
 - 每次新用户输入从 Checkpoint 原始消息构建逐轮记忆，模型输入再按预算执行 L0–L3 投影。
+
+### 历史记忆的实际保留边界
+
+完整 State、派生记忆和最终 Input 是三个层次。原始历史 ToolMessage 仍在 Checkpoint，
+不会原样逐条送入新一轮模型；模型看到的是历史用户问题、回答或摘要，以及可选的证据摘录。
+
+| 级别 | 历史回答 | 历史证据 |
+|---|---|---|
+| L0 | 保留回答 | 使用派生记忆中已选中的摘录，不等于全量工具正文 |
+| L1 | 保留回答 | RAG 摘录最多 240 字符，Web 摘录最多 160 字符 |
+| L2 | 本地抽取式摘要 | 每轮最多一条证据，摘录最多 120 字符；无摘要时退至 L3 |
+| L3 | 省略回答，保留用户问题及省略标记 | 省略证据正文 |
+
+派生记忆本身默认每轮最多 3 条 RAG、2 条 Web 证据，跨轮合计最多 14 条证据、优先最近轮次；
+L0 的 RAG 摘录也最多 600 字符。这些是代码中的固定上限，早于按 Token 预算降级。
+当前每轮 RAG 摘录按工具消息出现顺序选择并去重，不按最新问题重新排序；目录或较早命中可能
+占满名额，后一次检索的有效命中因此缺席。L2 摘要从历史回答抽取，不等同于原始证据核验。
+
+`last_context_diagnostics.compression_level_counts` 表示当次输入采用的级别；仅查看
+Checkpoint 中记忆的基础 `compression_level` 不能推断每次实际投影。诊断的 `history_tokens`
+包含历史摘录，`evidence_tokens=0` 不意味着没有历史证据。当前没有跨历史轮次的统一 Chunk
+正文去重或问题相关性筛选，原文缺失时历史 AI 回答不能代替逐字引用依据。
 
 模型输入、输出和上下文窗口之间的具体预算关系见
 [配置指南](configuration.md)。
@@ -118,9 +148,43 @@ Query
   → BM25 + Vector 并行召回
   → RRF 融合与去重
   → Cross-Encoder Reranker
-  → Top-N chunks
+  → 请求的 Top-K chunks
   → 来源归一化
 ```
+
+重排候选数、重排内部 Top-N 和最终返回 Top-K 是不同参数；Agent 工具目前请求 `top_k=3`。
+查询缓存命中可以少于 K，不会为凑满数量重新召回。服务端检索响应的正文受
+`RAG_MAX_CONTENT_CHARS`（默认截取前 800 字符，超出追加 `...`）限制，按 ID 读取则返回完整 Chunk。
+该前缀截取早于 Agent 工具限幅，不能仅凭工具 `meta.truncated=false` 推断原始 Chunk 已完整返回。
+
+### 相邻正文补齐与查询接口
+
+PDF 建库在最终解析顺序上记录 `sequence_index`（从 0 开始，包含非正文）、
+`adjacency_version=1` 和可选的 `previous_chunk_id` / `next_chunk_id`。
+只有同一 PDF 中直接相邻、页码相同或连续且顺序可靠的两个 `text` Chunk 才连接；
+已识别的非正文、未知页码、缺页或不可靠顺序会断链，不跳过表格寻找更远正文。
+位置相邻不承诺主题相同，也不代表图表语义识别已经完成。
+
+Local 解析按正文/表格版面顺序输出，在表格边界分别分块；其图片块直接跳过，未生成显式
+图片边界，因此不能保证图片前后断链。Docling 按显式 `chunk_index` 排序、拒绝重复或非法
+索引，仅合并连续同表分片；缺少显式索引的结果可入库，但不建立邻居关系。
+
+Agent 构造当前轮模型输入（含 Finalizer）时，按 ID 临时读取相邻正文，每次 RAG 最多新增
+6 个邻居，排除当前轮全部 Anchor ID 后去重。缺失、非正文、跨来源或读取失败时不追加。
+同一用户轮次中的 RAG 正文进一步按 ID 去重，Anchor 优先，同为 Anchor 优先保留更完整正文；
+只剩重复内容的 ToolMessage 保留协议外壳及引用。该步骤不额外扣减 RAG 工具次数。
+
+缓存和 Checkpoint 工具消息保留各次原始 Top-K，仍可能含重复命中；邻居不写入工具消息或
+派生证据摘录。每次输入重新扩展，历史用户轮次不扩展。恢复执行需重读当前库，Checkpoint
+不保证复现知识库重建前的邻居。临时扩展受模型总预算约束，目前不保证预算紧张时 Anchor
+正文优先于邻居，裁剪时部分去重关联字段也尚未保留。
+
+受鉴权保护的 `GET /api/v1/admin/chunks?chunk_ids=ID_A&chunk_ids=ID_B` 提供批量 ID 读取：
+
+- 最多 100 个非空 ID，每个最多 1024 字符；不能混用 `source_file` 或非零 `offset`。
+- 按请求顺序去重返回，缺失项见 `missing_chunk_ids`，`has_more=false`。
+- Python 使用 `await rag_service.get_chunks_by_ids([...])`，空列表返回空元组。
+- 不传 `chunk_ids` 时继续使用原有来源和偏移分页语义。
 
 逻辑 Chunk 同时保存在 SQLite Chunk Store。Chroma/HNSW 是可重建的向量派生索引；
 BM25 可从 Chunk Store 重建，避免依赖向量库导出全文。
@@ -129,6 +193,7 @@ RAG 结果尽量保留：
 
 - `source_file`
 - `source_page`
+- `source_pages`：连续多页和不连续多页均按实际页集合保留，不以首页替代全部来源
 - `chunk_id`
 - 检索和精排阶段所需的分数或轨迹
 
@@ -147,6 +212,10 @@ PDF / DOCX / TXT / Markdown / CSV / Excel
 
 普通文本型 PDF 使用本地解析；复杂、扫描、表格密集或多栏 PDF 可以路由到 Docling。
 建库提交后由顶层组合根连接事件，不让 Ingestion 反向依赖 RAG。
+
+旧库不会自动补邻居字段；增量建库按内容哈希跳过未变化 PDF。解析规则升级需要重新解析
+相应文档。全量迁移应先确认目标，使用独立的 Chroma、Chunk Store 与哈希记录路径重建并验收，
+不要混写新旧分块。旧 Checkpoint 缺失的 `source_pages` 也不会仅凭 Chunk ID 自动修复。
 
 ## API 与 MCP
 

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import pytest
+
 from knowledge.ingestion.contracts import ParseRequest
 from knowledge.ingestion.infrastructure.parsing.docling_pdf import (
-    DoclingServiceAdapter,
+    DoclingServiceAdapter, DoclingParserError, _PdfSegment,
 )
+from knowledge.ingestion.parsing import annotate_pdf_adjacency
 
 
 def _table_chunk(
@@ -124,3 +127,67 @@ def test_docling_rejects_chunk_limits_outside_supported_range() -> None:
             assert "64 到 8192" in str(exc)
         else:
             raise AssertionError("无效的 chunking_max_tokens 应被拒绝")
+
+
+def _text(index: int, page: int = 1) -> dict:
+    return {"chunk_index": index, "text": f"text-{index}", "page_numbers": [page]}
+
+
+def test_docling_orders_explicit_indices_before_adjacency() -> None:
+    parsed = annotate_pdf_adjacency(DoclingServiceAdapter._normalize_result(
+        ParseRequest(file_path="report.pdf"),
+        {"chunks": [_text(2, 2), _text(0), _text(1)]},
+    ))
+    assert [c.content for c in parsed.chunks] == ["text-0", "text-1", "text-2"]
+    assert parsed.chunks[1].metadata["next_chunk_id"] == parsed.chunks[2].chunk_id
+
+
+def test_docling_never_merges_table_fragments_across_text() -> None:
+    parsed = annotate_pdf_adjacency(DoclingServiceAdapter._normalize_result(
+        ParseRequest(file_path="report.pdf"), {"chunks": [
+            _table_chunk(index=0, text="| First |"), _text(1),
+            _table_chunk(index=2, text="| Second |"), _text(3), _text(4),
+        ]},
+    ))
+    assert [c.doc_type for c in parsed.chunks] == ["table", "text", "table", "text", "text"]
+    assert "next_chunk_id" not in parsed.chunks[1].metadata
+    assert "previous_chunk_id" not in parsed.chunks[3].metadata
+    assert parsed.chunks[3].metadata["next_chunk_id"] == parsed.chunks[4].chunk_id
+
+
+@pytest.mark.parametrize("items", [[_text(0), _text(0)], [_text(-1)], [_text(True)], [_text(1.5)]])
+def test_docling_rejects_invalid_or_duplicate_indices(items) -> None:
+    with pytest.raises(DoclingParserError):
+        DoclingServiceAdapter._normalize_result(ParseRequest(file_path="report.pdf"), {"chunks": items})
+
+
+def test_docling_missing_indices_or_gaps_do_not_create_false_neighbors() -> None:
+    for items in ([{"text": "a", "page_numbers": [1]}, {"text": "b", "page_numbers": [1]}],
+                  [_text(0), _text(2)]):
+        parsed = annotate_pdf_adjacency(DoclingServiceAdapter._normalize_result(
+            ParseRequest(file_path="report.pdf"), {"chunks": items},
+        ))
+        assert "next_chunk_id" not in parsed.chunks[0].metadata
+
+
+def test_docling_picture_is_a_nontext_barrier() -> None:
+    picture = {**_text(1), "doc_items": ["#/pictures/0"]}
+    parsed = annotate_pdf_adjacency(DoclingServiceAdapter._normalize_result(
+        ParseRequest(file_path="report.pdf"), {"chunks": [_text(0), picture, _text(2)]},
+    ))
+    assert parsed.chunks[1].doc_type == "image"
+    assert "next_chunk_id" not in parsed.chunks[0].metadata
+    assert "previous_chunk_id" not in parsed.chunks[2].metadata
+
+
+def test_docling_segment_boundary_connects_after_table_merging(tmp_path) -> None:
+    request = ParseRequest(file_path="report.pdf")
+    first = DoclingServiceAdapter._normalize_result(request, {"chunks": [
+        _table_chunk(index=0, text="| A |"), _table_chunk(index=1, text="| B |"), _text(2, 3),
+    ]}, segment=_PdfSegment(tmp_path / "s1.pdf", 1, 1, 3))
+    second = DoclingServiceAdapter._normalize_result(request, {"chunks": [_text(0)]},
+        segment=_PdfSegment(tmp_path / "s2.pdf", 2, 4, 6), page_offset=3)
+    parsed = annotate_pdf_adjacency(DoclingServiceAdapter._merge_segment_results(request, [first, second]))
+    assert len(parsed.chunks) == 3
+    assert parsed.chunks[1].metadata["next_chunk_id"] == parsed.chunks[2].chunk_id
+    assert parsed.chunks[2].source_page == 4

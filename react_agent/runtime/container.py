@@ -131,6 +131,7 @@ def _compose_agent_dependencies(
         cost_estimator=estimate_configured_model_cost,
         model_context_window_tokens=settings.llm.llm_context_window_tokens,
         reserved_completion_tokens=settings.llm.llm_max_tokens,
+        chunk_reader=getattr(rag_service, "get_chunks_by_ids", None),
     )
 
 
