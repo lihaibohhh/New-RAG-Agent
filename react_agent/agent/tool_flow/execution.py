@@ -12,6 +12,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.prebuilt import ToolNode
 
 from agent_tools.contracts.results import decode_tool_result, tool_error
+from knowledge.contracts import SourceReference
 from react_agent.agent.contracts.dependencies import (
     AgentDependencies,
     ToolCapability,
@@ -44,6 +45,7 @@ class EvidenceItem:
     source_page: int | None
     chunk_id: str
     content_truncated: bool = False
+    source_pages: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -105,6 +107,7 @@ def decode_retrieval_outcome(content: Any) -> RetrievalOutcome | None:
                 source_page=page,
                 chunk_id=str(raw.get("chunk_id") or ""),
                 content_truncated=bool(raw.get("content_truncated")),
+                source_pages=SourceReference(source_pages=raw.get("source_pages") or ()).source_pages,
             )
         )
 
@@ -1034,6 +1037,7 @@ def _source_summaries(
                 "source_file": source or None,
                 "source_page": page,
                 "chunk_id": chunk_id or None,
+                **({"source_pages": list(item.source_pages)} if item.source_pages else {}),
             }
         )
         if len(sources) >= limit:

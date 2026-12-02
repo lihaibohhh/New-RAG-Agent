@@ -15,6 +15,17 @@ DEFAULT_LOG_PATH = Path("ingestion_metrics.jsonl")
 _current_run_records: list[dict[str, Any]] = []
 
 
+def configure_progress_logging() -> None:
+    """让服务及解析子进程的 INFO 进度可见，不覆盖宿主已有日志配置。"""
+    progress_logger = logging.getLogger("knowledge.ingestion")
+    if progress_logger.level == logging.NOTSET:
+        progress_logger.setLevel(logging.INFO)
+    if not progress_logger.hasHandlers():
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
+        progress_logger.addHandler(handler)
+
+
 @contextmanager
 def timer(
     stage: str,
@@ -83,4 +94,4 @@ def summarize_last_run(clear: bool = True) -> None:
         _current_run_records = []
 
 
-__all__ = ["DEFAULT_LOG_PATH", "summarize_last_run", "timer"]
+__all__ = ["DEFAULT_LOG_PATH", "configure_progress_logging", "summarize_last_run", "timer"]

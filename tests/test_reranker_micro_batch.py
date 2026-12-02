@@ -57,3 +57,4 @@ def test_adapter_rerank_keeps_global_sorting_across_micro_batches() -> None:
     assert [len(batch) for batch in model.batches] == [2, 2, 1]
     assert [document.metadata.chunk_id for document in ranked] == ["4", "3", "2"]
     assert top_score == 4.0
+    assert [doc.metadata.retrieval_score for doc in ranked] == [4.0, 3.0, 2.0]

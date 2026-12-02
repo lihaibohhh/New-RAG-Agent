@@ -15,6 +15,7 @@ from knowledge.contracts import (
     RetrievalResult,
     StoredChunk,
     WarmupStatus,
+    normalize_chunk_ids,
 )
 from knowledge.services import IngestionService, RagService
 from knowledge.settings import KnowledgeClientSettings, load_client_settings
@@ -142,6 +143,18 @@ class _KnowledgeHttpTransport:
 
 class HttpRagService(_KnowledgeHttpTransport):
     """直接实现RAG公共契约的Knowledge HTTP客户端。"""
+
+    async def get_chunks_by_ids(self, chunk_ids: list[str] | tuple[str, ...]) -> tuple[StoredChunk, ...]:
+        identifiers = normalize_chunk_ids(chunk_ids)
+        if not identifiers:
+            return ()
+        payload = await self._request(
+            "GET", "/api/v1/admin/chunks",
+            params=[("chunk_ids", identifier) for identifier in identifiers],
+        )
+        page = stored_chunk_page_from_payload(payload)
+        found = {item.chunk_id: item for item in page.items}
+        return tuple(found[identifier] for identifier in identifiers if identifier in found)
 
     async def search(
         self,

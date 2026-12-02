@@ -63,6 +63,7 @@ def test_retrieval_result_round_trip_preserves_all_fields() -> None:
         "score": 0.91,
         "doc_type": "text",
         "industry": "半导体",
+        "source_pages": [],
     }
     assert retrieval_result_from_payload(payload) == result
 

@@ -113,6 +113,8 @@ class ChunkCorpusPort(DocumentCorpusPort, Protocol):
 
 
 class ChunkReaderPort(Protocol):
+    async def get_chunks_by_ids(self, chunk_ids: list[str] | tuple[str, ...]) -> list[StoredChunk]: ...
+
     async def list_chunks(
         self,
         *,

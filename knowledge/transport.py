@@ -75,6 +75,7 @@ class RetrievedChunkPayload(_TransportModel):
     score: float | None = None
     doc_type: str | None = None
     industry: str | None = None
+    source_pages: list[int] = Field(default_factory=list)
 
 
 class RetrievalResponse(_TransportModel):
@@ -134,6 +135,7 @@ class ChunkPageResponse(_TransportModel):
     offset: int = 0
     limit: int = 0
     has_more: bool = False
+    missing_chunk_ids: list[str] = Field(default_factory=list)
 
 
 class IngestionResponse(_TransportModel):
@@ -178,6 +180,7 @@ def _chunk_schema(chunk: RetrievedChunk) -> RetrievedChunkPayload:
         score=chunk.score,
         doc_type=chunk.doc_type,
         industry=chunk.industry,
+        source_pages=list(chunk.source_pages),
     )
 
 
@@ -190,6 +193,7 @@ def _chunk_domain(chunk: RetrievedChunkPayload) -> RetrievedChunk:
         score=chunk.score,
         doc_type=chunk.doc_type,
         industry=chunk.industry,
+        source_pages=tuple(chunk.source_pages),
     )
 
 
@@ -388,6 +392,7 @@ def stored_chunk_page_to_payload(
     offset: int,
     limit: int,
     has_more: bool,
+    missing_chunk_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     schema = ChunkPageResponse(
         items=[
@@ -401,6 +406,7 @@ def stored_chunk_page_to_payload(
         offset=offset,
         limit=limit,
         has_more=has_more,
+        missing_chunk_ids=missing_chunk_ids or [],
     )
     return schema.model_dump(mode="json")
 

@@ -85,7 +85,12 @@ def _to_tool_payload(result: RetrievalResult) -> dict:
     for chunk in result.chunks:
         item = chunk.to_dict()
         page = chunk.source_page
-        if page is not None and page >= 1:
+        pages = tuple(sorted(set(p for p in chunk.source_pages if p >= 1)))
+        if len(pages) > 1:
+            label = (f"{pages[0]}—{pages[-1]}" if pages == tuple(range(pages[0], pages[-1] + 1))
+                     else "、".join(str(p) for p in pages))
+            prefix = f"[来源：{chunk.source_file}  第 {label} 页]"
+        elif page is not None and page >= 1:
             prefix = f"[来源：{chunk.source_file}  第 {page} 页]"
         else:
             prefix = f"[来源：{chunk.source_file}]"

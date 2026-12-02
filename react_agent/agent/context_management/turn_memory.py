@@ -172,6 +172,7 @@ def _rag_snapshots(
                 exact_excerpt=excerpt,
                 source_file=_bounded(item.source_file, MAX_SOURCE_CHARS),
                 source_page=item.source_page,
+                source_pages=item.source_pages,
                 chunk_id=_bounded(item.chunk_id, MAX_SOURCE_CHARS),
                 rank=rank,
                 excerpt_truncated=(

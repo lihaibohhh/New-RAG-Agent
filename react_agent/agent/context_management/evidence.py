@@ -99,6 +99,8 @@ def merge_visible_evidence(
             truncated = item.content_truncated or len(content) > len(excerpt)
             if key in by_key:
                 record = by_key[key]
+                if item.source_pages:
+                    record["source_pages"] = list(item.source_pages)
                 if (
                     query
                     and query not in record["queries"]
@@ -117,6 +119,7 @@ def merge_visible_evidence(
                 "chunk_id": chunk_id,
                 "source": source,
                 "page": page,
+                **({"source_pages": list(item.source_pages)} if item.source_pages else {}),
                 "queries": [query] if query else [],
                 "excerpt": excerpt,
                 "excerpt_truncated": truncated,
@@ -171,6 +174,8 @@ def merge_historical_evidence(
                 continue
             if key in by_key:
                 record = by_key[key]
+                if item.source_pages:
+                    record["source_pages"] = list(item.source_pages)
                 if (
                     query
                     and query not in record["queries"]
@@ -185,6 +190,7 @@ def merge_historical_evidence(
                 "chunk_id": chunk_id,
                 "source": source,
                 "page": page,
+                **({"source_pages": list(item.source_pages)} if item.source_pages else {}),
                 "queries": [query] if query else [],
                 "rank": rank,
                 "retrieval_status": "retrieved",
@@ -225,6 +231,7 @@ def render_historical_evidence_index(
                     "query": list(record.get("queries", []))[-1:] or [],
                     "source_file": record.get("source"),
                     "source_page": record.get("page"),
+                    **({"source_pages": record["source_pages"]} if record.get("source_pages") else {}),
                     "chunk_id": record.get("chunk_id"),
                     "retrieval_status": "retrieved",
                 },
@@ -264,6 +271,7 @@ def render_evidence_index(
                     "chunk_id": record.get("chunk_id"),
                     "source": record.get("source"),
                     "page": record.get("page"),
+                    **({"source_pages": record["source_pages"]} if record.get("source_pages") else {}),
                     "queries": record.get("queries", []),
                     "excerpt": excerpt,
                     "excerpt_truncated": bool(record.get("excerpt_truncated"))

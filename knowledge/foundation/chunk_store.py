@@ -7,7 +7,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-from knowledge.contracts import ChunkMetadata, KnowledgeDocument, StoredChunk
+from knowledge.contracts import ChunkMetadata, KnowledgeDocument, StoredChunk, normalize_chunk_ids
 
 
 class SQLiteChunkStoreAdapter:
@@ -156,6 +156,25 @@ class SQLiteChunkStoreAdapter:
             offset,
             limit,
         )
+
+    async def get_chunks_by_ids(self, chunk_ids: list[str] | tuple[str, ...]) -> list[StoredChunk]:
+        identifiers = normalize_chunk_ids(chunk_ids)
+        if not identifiers:
+            return []
+        return await asyncio.to_thread(self._get_chunks_by_ids_sync, identifiers)
+
+    def _get_chunks_by_ids_sync(self, identifiers: tuple[str, ...]) -> list[StoredChunk]:
+        self.initialize()
+        placeholders = ",".join("?" for _ in identifiers)
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"SELECT chunk_id, content, metadata_json FROM chunks WHERE chunk_id IN ({placeholders})",
+                identifiers,
+            ).fetchall()
+        found = {str(row[0]): StoredChunk(
+            chunk_id=str(row[0]), content=str(row[1] or ""), metadata=json.loads(row[2] or "{}"),
+        ) for row in rows}
+        return [found[identifier] for identifier in identifiers if identifier in found]
 
     def _list_chunks_sync(
         self,

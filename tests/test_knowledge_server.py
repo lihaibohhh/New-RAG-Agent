@@ -297,6 +297,7 @@ async def test_search_requires_key_and_preserves_traceability(service) -> None:
         "score": 0.91,
         "doc_type": "text",
         "industry": "半导体",
+        "source_pages": [],
     }
     assert runtime.rag.retrieval.calls[0]["retrieval_mode"] == "hybrid"
     assert runtime.closed is True

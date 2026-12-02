@@ -26,13 +26,16 @@ Copy-Item .env.example .env
 ## Docker Compose
 
 ```powershell
-docker compose config
-docker compose build knowledge-service agent-app
-docker compose up -d redis knowledge-service agent-app
+docker compose config --quiet
+docker compose build knowledge-service agent-app agent-web
+docker compose up -d redis knowledge-service agent-api agent-web
 docker compose ps
 ```
 
-Compose 分别启动 Streamlit Agent 和单 Worker Knowledge Service。后者是 Chroma、
+以上命令启动 React 前端、FastAPI、Redis 和单 Worker Knowledge Service。
+`agent-api` 复用 `agent-app` 构建的 `src-agent-app:latest` 镜像，并不启动 Streamlit。
+该镜像名与当前 Compose 配置绑定；修改 Compose 项目名时需同步调整镜像引用。
+需要 Streamlit 时另执行 `docker compose up -d agent-app`。Knowledge Service 是 Chroma、
 BM25、Embedding、Reranker 和 Chunk Store 的唯一在线所有者。
 
 启动容器前，应停止其他直接打开相同 Chroma 目录的进程或容器，避免 HNSW 多进程争用。
@@ -41,10 +44,13 @@ BM25、Embedding、Reranker 和 Chunk Store 的唯一在线所有者。
 
 | 服务 | 地址 |
 |---|---|
-| Streamlit | `http://127.0.0.1:8501` |
-| FastAPI | `http://127.0.0.1:8000` |
-| Swagger | `http://127.0.0.1:8000/docs` |
+| React 演示前端 | `http://127.0.0.1:3000` |
+| Streamlit（可选） | `http://127.0.0.1:8501` |
+| FastAPI（Compose） | `http://127.0.0.1:8010` |
+| Swagger（Compose） | `http://127.0.0.1:8010/docs` |
 | Knowledge Service | `http://127.0.0.1:8001` |
+
+本地 Python 启动示例使用 FastAPI 8000 端口，与容器映射的 8010 不同。
 
 ## 健康检查
 
@@ -56,8 +62,17 @@ curl.exe http://127.0.0.1:8001/api/v1/health/ready
 `live` 只确认 HTTP 进程存活；`ready` 会检查真实知识库资源，因此能够发现 Chroma、
 Chunk Store 或预热失败。
 
+Knowledge 的 readiness 当前可能以 HTTP 200 返回 `ready=false`，需要读取 JSON 字段；
+Compose 对 Knowledge 的健康检查使用 liveness，容器显示 healthy 不代表已具备检索能力。
+Agent API 的 readiness 单独检查应用及 Checkpointer，不应与 Knowledge readiness 混为一谈。
+
 首次启动可能从现有 Chroma 生成 `data/knowledge/chunks.sqlite3` 并预热检索组件。
-运行状态以 `/api/v1/runtime/warmup` 为准。
+预热状态可通过受鉴权保护的接口查看：
+
+```powershell
+curl.exe http://127.0.0.1:8001/api/v1/runtime/warmup `
+  -H "X-Knowledge-Service-Key: <your-key>"
+```
 
 ## 模型缓存
 
@@ -87,6 +102,8 @@ POSTGRES_DOCKER_DB_URL=postgresql://user:password@host.docker.internal:5432/fina
 
 Redis 不保存 Agent 会话，也不承担向量检索。它用于语义缓存、BM25 缓存、API 限流
 和每日 Token 预算。不要把 Redis 端口直接暴露到公网。
+Compose 默认关闭 Redis 的 RDB/AOF 持久化；容器重启后不应依赖缓存仍然存在。
+仅设置 PostgreSQL 连接串不会自动切换后端，需同时设置 `CHECKPOINT_BACKEND=postgres`。
 
 ## Docling 离线解析
 
@@ -120,6 +137,29 @@ curl.exe -X POST http://127.0.0.1:8001/api/v1/ingestions `
   -d '{"relative_path":"."}'
 ```
 
+在另一个终端查看基础进度（日志由 Knowledge Service 汇总输出）：
+
+```powershell
+docker compose logs -f --tail 100 knowledge-service
+```
+
+日志包含扫描与待处理文件数、每份文档解析开始/完成、Docling 分段开始/完成、
+每批向量生成与写入阶段，以及最终成功/失败/空文档数量。
+`解析进度 N/M` 统计已返回解析结果的文档（含失败和空结果），不代表入库已完成；
+以批次写入及建库流程结束日志判断写入状态。单个 Docling 子任务运行期间不会伪造百分比。
+使用 `docker-compose.dev.yml` 开发覆盖配置时，`./knowledge` 已挂载到容器且启用
+Uvicorn `--reload`，挂载范围内的 Python 修改通常无需重建镜像。需要手动重载时可执行：
+
+```powershell
+docker compose -f docker-compose.yml -f docker-compose.dev.yml restart knowledge-service
+```
+
+仅使用基础 `docker-compose.yml` 时没有源码挂载，更新代码需要重新构建镜像；
+依赖、Dockerfile 或系统库变化也需要重新构建镜像。
+
+改变容器环境变量或 `.env` 后需要重新创建对应服务，单纯 `restart` 不会更新已有容器环境。
+重新创建知识库服务前应确认没有正在执行的建库或查询任务。
+
 `auto` 模式会根据扫描特征、图片比例、表格、多栏布局和本地解析质量选择解析器。
 Docling 与本地 PDF 正文默认限制为 448 Token；同一表格的 Docling 分片会在入库前重新合并。
 Docling 与 Knowledge Service 共用 `data/model_cache`，首次使用新 Tokenizer 时下载一次，
@@ -132,6 +172,14 @@ docker compose --profile ingestion stop docling
 ```
 
 ## 本地进程
+
+本地 Agent/MCP 仍通过 HTTP 连接 Knowledge Service。需要本地运行 Knowledge 时可执行：
+
+```powershell
+conda run -n new_agent python -m uvicorn knowledge.server:app --host 127.0.0.1 --port 8001
+```
+
+不要与容器同时打开同一知识库存储目录。
 
 Streamlit：
 
@@ -175,6 +223,31 @@ MCP_EXPOSE_ADMIN_TOOLS=true
 
 然后使用知识库检查和预热状态工具。MCP stdout 只能写协议消息；通过
 `MCP_LOG_PATH` 指定日志文件，写入失败时会降级到 stderr。
+
+## 检索超时与日志定位
+
+`TOOL_TIMEOUT` 表示 RAG 工具超过 `KNOWLEDGE_SERVICE_TIMEOUT`（默认 150 秒）停止等待，
+不等于知识库未命中，也不保证服务端同步线程已停止。当前 RAG 工具不自动重试超时；
+Agent 之后可能再提出其他查询，应与工具适配器的自动重试区分。
+
+默认 `RAG_MAX_PARALLEL=1`，同一批多个 RAG 会分波次串行执行。Compose 强制 CPU，
+默认重排 12 个候选、微批大小 2、推理并发 1；CPU 重排耗时可能远大于召回。
+邻居读取在检索返回之后，不能把 RAG 工具的 150 秒超时直接归因于邻居补齐。
+
+```powershell
+docker compose logs --since 15m --tail 200 knowledge-service agent-api
+docker stats --no-stream
+```
+
+结合工具结果 `meta.timings` 区分 `cache_get`、`bm25`、`vector`、`rerank` 等阶段。
+在应用日志允许 INFO 时，还可查看 `Reranker scored` 的 `queue_wait` 和 `inference`；
+仅有 Uvicorn 访问日志并不能证明这些阶段已被记录。超时返回可能没有完整 timings，
+此时不能仅凭截图确定瓶颈，也不宜直接扩大超时作为性能修复。
+
+上下文检查应查看工具之后的真实 LLM 子调用 Input，而非仅查看 RAG 工具的 query Input
+或原始 Output。LangSmith 如启用会记录实际送入模型的临时邻居；“Checkpoint 不保存邻居”
+并不意味着追踪系统不记录其正文。上下文级别与真实用量也可检查
+`last_context_diagnostics`。完整验收步骤见[评测指南](evaluation.md)。
 
 ## 公网部署检查
 

@@ -1,6 +1,6 @@
 # 项目配置指南
 
-配置优先级为：
+Agent 工具配置的优先级为：
 
 ```text
 Conda/系统环境变量 > .env > react_agent/configuration/config.yaml > 代码默认值
@@ -14,13 +14,18 @@ Copy-Item .env.example .env
 
 不要提交真实密钥、数据库连接串或内部服务凭据。
 
+这不是所有模块共用一份 YAML 的全局规则。Agent 编排参数由 `react_agent/agent/config.py`
+读取环境覆盖；Knowledge 的模型和环境投影只在 `knowledge/settings.py` 定义，不读取
+Agent 工具 YAML。Compose 的 `environment` 还会覆盖 `env_file` 同名值，例如知识库容器
+固定使用 `RAG_DEVICE=cpu`，不能仅修改 `.env` 就假定已启用 GPU。
+
 ## 模型配置
 
 常用参数：
 
 | 参数 | 作用 |
 |---|---|
-| `MODEL` | 模型标识，例如 `deepseek/deepseek-flash` |
+| `MODEL` | 模型标识，例如 `.env.example` 中的 `deepseek/deepseek-flash`；实际部署以配置为准 |
 | `OPENAI_API_KEY` / `DEEPSEEK_API_KEY` | Provider 密钥 |
 | `LLM_TEMPERATURE` | 生成温度 |
 | `LLM_MAX_TOKENS` | 单次模型调用的最大输出 Token |
@@ -43,7 +48,7 @@ Copy-Item .env.example .env
 | `HISTORY_RECENT_RICH_TURNS` | 最后降级的最近轮次数 |
 | `CONTEXT_SAFETY_MARGIN_TOKENS` | 为估算误差预留的安全余量 |
 
-有效输入上限取以下较小值：
+配置 `LLM_CONTEXT_WINDOW_TOKENS` 时，有效输入上限取以下较小值：
 
 ```text
 MAX_INPUT_TOKENS
@@ -54,10 +59,19 @@ MAX_INPUT_TOKENS
 软目标无法满足时可以使用软目标与硬上限之间的余量，但绝不会越过有效输入上限。
 估算器会把模型返回的 `prompt_tokens` 与本地估算持续对比，并在进程内按模型保守校准。
 
-`MAX_HISTORY_TOKENS` 只限制历史消息，不包括系统提示词、工具 Schema、当前轮和证据。
+未配置真实模型窗口时只执行 `MAX_INPUT_TOKENS` 本地上限，不能保证满足 Provider 窗口。
+当前 UTF-8 近似估算只向上校准，可能高估；日志中的 `estimated_input_tokens` 与真实
+`actual_prompt_tokens` 不能混用。
+
+`MAX_HISTORY_TOKENS` 限制历史消息投影，包括附在历史中的证据摘录；不包括系统提示词、
+工具 Schema、当前轮消息和当前轮单独的证据索引。历史摘录还受 `HISTORY_EVIDENCE_TOKENS` 约束。
 当前轮超过历史子预算时仍会保留，最后由总输入预算判断能否调用模型。
 
 历史分级只作用于当次模型输入。L2 使用本地抽取的逐轮摘要，Checkpoint 保留原始消息。
+L0 也已经受固定记忆上限约束：默认每轮最多 3 条 RAG 摘录、每条最多 600 字符，
+跨轮证据合计最多 14 条；它不是“全部原文”模式。这些常量目前不是环境配置项。
+`last_context_diagnostics` 记录实际输入级别和用量；`evidence_tokens` 只描述单独的证据索引，
+历史证据计入历史消息，故该值为 0 也可能有历史摘录。
 
 ## Agent 与工具预算
 
@@ -73,7 +87,7 @@ MAX_INPUT_TOKENS
 | `RAG_MAX_PARALLEL` / `SEARCH_MAX_PARALLEL` | 每个执行波次的分能力并发上限 |
 | `CONSECUTIVE_FAILURE_THRESHOLD` | RAG 连续返回无有效内容后主动终止的阈值 |
 | `RECURSION_LIMIT` | LangGraph 图步骤的最后安全熔断 |
-| `MAX_TOOL_OUTPUT_CHARS` | 单次工具 observation 的硬截断字符数 |
+| `MAX_TOOL_OUTPUT_CHARS` | 工具进入 State 前的信封/正文限幅，优先保留协议与来源；极小预算仍需最小错误信封 |
 
 工具配额规则：
 
@@ -132,7 +146,7 @@ Knowledge 所有配置模型与环境变量投影都集中在
 `knowledge/settings.py`。RAG 和建库模块只接收各自的 `RagSettings` 和
 `IngestionSettings`，不依赖对方配置。
 
-Agent、MCP 和在线评测推荐使用远程模式：
+Agent、MCP 和评测入口必须使用远程模式：
 
 ```env
 RAG_RUNTIME_MODE=remote
@@ -153,8 +167,18 @@ URL 时应直接启动失败，不会静默打开本地 Chroma。
 - `RAG_RERANK_TOP_N`
 - `SEMANTIC_CACHE_TTL`
 - `SEMANTIC_CACHE_THRESHOLD`
+- `CACHE_MIN_SCORE`：逐 Chunk 缓存准入分数下限，默认 0.5，仅筛选本次原始 Top-K
+- `RAG_MAX_CONTENT_CHARS`：检索响应中每个 Chunk 的正文截取长度，默认 800 字符，超出另加省略标记
 - `CHROMA_DB_PATH`
 - `CHUNK_STORE_PATH`
+
+`RAG_RERANK_TOP_N` 是服务内部重排保留数，不是 Agent 返回数；Agent 工具目前固定请求
+Top-3。缓存只写入其中分数合格的项，命中可以少于 3，不会补检索。按 ID 读取返回完整正文；
+邻居只在临时模型输入中追加，仍受总输入预算约束，不受入 State 的工具限幅二次处理。
+
+`KNOWLEDGE_SERVICE_TIMEOUT` 默认 150 秒，同时用于 Knowledge HTTP 客户端和 Agent RAG
+工具等待预算；它不是仅重排阶段的超时。RAG 适配器不自动重试超时，`TOOL_TIMEOUT`
+表示调用方终止等待，不保证服务端或线程中的计算已经结束。详见[部署排障](deployment.md)。
 
 ## Docling 与离线模型
 

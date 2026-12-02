@@ -30,6 +30,7 @@ class EvidenceSnapshot:
     rank: int | None = None
     excerpt_truncated: bool = False
     tool_message_id: str = ""
+    source_pages: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
         if self.kind not in {"rag", "web_search", "other"}:
@@ -57,6 +58,7 @@ class EvidenceSnapshot:
             "rank": self.rank,
             "excerpt_truncated": self.excerpt_truncated,
             "tool_message_id": self.tool_message_id,
+            **({"source_pages": list(self.source_pages)} if self.source_pages else {}),
         }
 
     @classmethod
@@ -80,6 +82,7 @@ class EvidenceSnapshot:
             rank=raw.get("rank"),
             excerpt_truncated=bool(raw.get("excerpt_truncated")),
             tool_message_id=str(raw.get("tool_message_id") or ""),
+            source_pages=tuple(raw.get("source_pages") or ()),
         )
 
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import math
+from dataclasses import replace
 from collections.abc import Callable
 from contextvars import ContextVar
 from typing import Any, Optional
@@ -22,7 +24,7 @@ from knowledge.rag.infrastructure.cache_codec import (
 
 logger = logging.getLogger(__name__)
 
-_CACHE_VERSION = "v2"
+_CACHE_VERSION = "v3"  # v3 按 Chunk 重排分数准入，隔离旧的整批最高分缓存。
 _EXACT_PREFIX = f"rag:{_CACHE_VERSION}:exact:"          # Tier-1 精确匹配结果
 _SEM_VEC_PREFIX = f"rag:{_CACHE_VERSION}:semantic:vec:" # Tier-2 查询向量
 _SEM_RES_PREFIX = f"rag:{_CACHE_VERSION}:semantic:res:" # Tier-2 检索结果
@@ -69,7 +71,13 @@ class RedisSemanticCacheAdapter:
         redis_token = _REDIS_PROVIDER.set(self._redis_provider)
         embedding_token = _EMBEDDING_PROVIDER.set(self._embedding_provider)
         try:
-            return await get_cached_result(query, threshold=self._threshold)
+            result = await get_cached_result(query, threshold=self._threshold)
+            if result.documents:
+                documents = _cacheable_documents(result.documents, self._min_score)
+                if not documents:
+                    return CacheLookupResult(best_similarity=result.best_similarity)
+                return replace(result, documents=documents)
+            return result
         finally:
             _EMBEDDING_PROVIDER.reset(embedding_token)
             _REDIS_PROVIDER.reset(redis_token)
@@ -320,7 +328,8 @@ async def set_cached_result(
     写入双级缓存（接口签名与原版完全兼容）：
 
       空结果      → 仅 Tier-1 短缓存（_NO_RESULT_TTL），不浪费向量索引槽位
-      低置信度    → 两级均跳过（top_score < CACHE_MIN_SCORE）
+      非空结果    → 逐 Chunk 按自身 score 筛选；缺失分数或低于门槛的不缓存
+      全部未达标  → 两级均跳过，不伪装成无结果缓存
       正常结果    → Tier-1 精确缓存 + Tier-2 语义索引同步写入
       Tier-2 失败 → 降级保留 Tier-1，整体不抛出异常
     """
@@ -329,10 +338,11 @@ async def set_cached_result(
         logger.info(f"[SemanticCache] 💾 空结果短缓存 (TTL={_NO_RESULT_TTL}s): {query[:40]}...")
         return
 
-    if top_score < min_score:
+    docs = _cacheable_documents(docs, min_score)
+    if not docs:
         logger.info(
             f"[SemanticCache] ⏭️ 跳过缓存 "
-            f"(score={top_score:.3f} < {min_score}): {query[:40]}..."
+            f"(没有 Chunk 的独立 score 达到 {min_score}): {query[:40]}..."
         )
         return
 
@@ -350,6 +360,13 @@ async def set_cached_result(
         )
     except Exception as e:
         logger.warning(f"[SemanticCache] ⚠️ Tier-2 写入失败，Tier-1 已写入: {e}")
+
+
+def _cacheable_documents(docs: list[KnowledgeDocument], min_score: float) -> list[KnowledgeDocument]:
+    """仅使用该 Chunk 自己的重排分数，不用最高分替代缺失分数。"""
+    return [doc for doc in docs if doc.metadata.retrieval_score is not None
+            and math.isfinite(doc.metadata.retrieval_score)
+            and doc.metadata.retrieval_score >= min_score]
 
 
 async def clear_query_cache() -> None:

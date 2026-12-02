@@ -1,6 +1,7 @@
 # 测试与评测指南
 
-项目区分离线回归、确定性检索评测和调用真实模型的 RAGAS/端到端评测。
+项目区分离线回归、真实知识库的检索指标评测、检索后回答生成/RAGAS，以及完整 Agent
+多轮对话验收。这些测试覆盖的链路不同，不能互相替代。
 
 ## 离线回归
 
@@ -19,6 +20,20 @@ conda run -n new_agent python -m pytest tests/api -q
 
 API 测试使用 FakeAgent 和 fakeredis，不访问真实 LLM、Redis、PostgreSQL 或外网。
 Streamlit 入口位于 `scripts/streamlit_app.py`，不属于 pytest 测试集。
+
+本次功能相关的组合回归：
+
+```powershell
+conda run -n new_agent python -m pytest tests/api tests/architecture `
+  tests/test_context_management.py tests/test_chunk_lookup_and_neighbors.py `
+  tests/test_multipage_and_cross_rag.py tests/test_pdf_adjacency.py `
+  tests/test_semantic_cache_diagnostics.py tests/test_reranker_micro_batch.py -q
+```
+
+覆盖批量 ID 读取、正文邻接规则、多页字段传递、同轮跨 RAG 临时去重、原始 Top-K
+持久化、逐 Chunk 缓存门槛及上下文预算等离线契约。它不测真实模型的事实忠实度，
+也没有覆盖所有已知异常输入或证明生产延迟达标。PDF 解析回归还可单独运行
+`tests/test_local_pdf_parser.py` 与 `tests/test_docling_pdf_parser.py`。
 
 ## 评测模块
 
@@ -51,7 +66,9 @@ conda run -n new_agent python -m eval.dataset.audit `
 
 ## 确定性检索评测
 
-不调用生成模型：
+不调用生成或裁判 LLM，但会访问真实 Knowledge Service，并可能执行本地 Embedding
+与 Reranker，因此不等于无外部依赖的离线单元测试。专用 Trace API 还要求
+`KNOWLEDGE_SERVICE_EVALUATION_API_ENABLED=true`（开发 Compose 已显式开启）：
 
 ```powershell
 conda run -n new_agent python -m eval.run_eval --deterministic_only --n 150
@@ -78,7 +95,7 @@ conda run -n new_agent python -m eval.run_eval --deterministic_only --retrieval_
 默认绕过语义查询缓存，并使用专用评测管道记录 BM25、Vector、Fusion、Filtered、
 Reranker Input、Reranked 和 Final 阶段轨迹。
 
-## RAGAS 与端到端评测
+## RAGAS 与检索后回答生成评测
 
 仅检索 RAGAS：
 
@@ -86,7 +103,7 @@ Reranker Input、Reranked 和 Final 阶段轨迹。
 conda run -n new_agent python -m eval.run_eval --retrieval_only --n 150
 ```
 
-端到端回答评测：
+检索后直接生成回答并评测：
 
 ```powershell
 conda run -n new_agent python -m eval.run_eval --n 150
@@ -95,7 +112,15 @@ conda run -n new_agent python -m eval.run_eval --n 150
 这些模式会加载生成或裁判模型，可能访问外部服务并产生费用。正式评测不建议关闭
 回答行为裁判。
 
-端到端指标包括：
+CLI 的 `--model` 有自己的默认值，不能假定它自动复用应用的 `MODEL`；正式对比时应显式
+指定模型并记录配置。
+
+这里的回答由 `eval/pipeline/generation.py` 把检索 contexts 交给 LLM 直接生成，
+没有调用完整 Agent 图，不覆盖 Skill、工具规划、多轮历史、邻居临时扩展或 Checkpoint 恢复。
+当前评测上下文和来源记录主要使用单个 `source_page`，尚未完整贯通多页 `source_pages`；
+不能用这条管道直接宣称已验收 Agent 邻居补齐与多页引用。
+
+回答行为指标包括：
 
 | 指标 | 含义 |
 |---|---|
@@ -125,14 +150,46 @@ docker compose @compose --profile eval run --rm eval-runner `
 输入数据集只读挂载，报告写入 `eval/results/`。正式 A/B 应优先使用
 `gold_chunk_ids`；解析器或知识库版本变化后，不应继续把旧报告当作当前基线。
 
-## 已记录的建库性能
+## 完整 Agent 与邻居补齐的手工验收
 
-| 指标 | 串行版 | 多进程版 | 变化 |
-|---|---:|---:|---:|
-| 全量建库总耗时 | ~57 min | ~28 min | 约 2 倍提速 |
-| T1+T2 解析 | ~56 min | ~27.6 min | 4 进程并行 |
-| T3 向量化 | 45.7s | 62.47s | 批次结构变化，略增 |
-| T4 写入 | 24.4s | 49.48s | `add → upsert` 换取幂等重跑 |
-| 崩溃重跑 | 易出现 DuplicateIDError | upsert 幂等 | 稳定性提升 |
+使用新的 `session_id` 隔离每组主题；组内追问复用同一会话。新的用户消息属于新的用户轮次，
+不能用两次用户提问证明“同一用户轮次内跨 RAG 去重”。
 
-这些数字只代表当时的数据集和机器环境，新的性能结论应重新测量并记录环境。
+| 场景 | 真实素材示例 | 检查点 |
+|---|---|---|
+| 相邻正文补齐 | SPD 蓝皮书第 8 页美国、日本与中国药品/耗材发展路径 | 确认关键内容来自邻居，而非已经同时进入原始 Top-K |
+| 多页引用 | 新型储能行业深度报告第 31—32 页 BOO 与本地化段落 | 原始多页 Chunk 和临时邻居均保留实际 `source_pages` |
+| 同轮多次 RAG | 单条用户消息要求分别检索学校 GenAI 采购特征与技术原因 | 实际发生至少两次 RAG 且有重复 ID 时，模型输入只保留一份对应正文 |
+| 表格边界 | 储能报告第 31 页图表 23 | 表格可以是 Anchor，但不能靠正文邻居规则跨表连接；12 与 12.5GWh 项目不混同 |
+| 历史追问 | SPD“是否从 2013 年才开始” | 既能区分药品/耗材，也能识别历史摘录不足以支撑的逐字引用 |
+
+检查顺序：
+
+1. 在 LangSmith 找到工具之后的实际 LLM 子调用 Input。普通 `call_model` 可直接生成答案，
+   不一定存在 `finalize_model`；工具节点 Input 通常只是 query。
+2. 区分原始 Anchor 与 `role=neighbor`，检查邻居关系、正文及页码；回答完整本身不能证明扩展生效。
+3. 对模型 Input 的 RAG 正文按 `chunk_id` 检查重复；不能只统计 ID 字符串次数，因为引用和索引也会出现 ID。
+4. 在 Checkpoint 验证各次原始 Top-K 仍保留、没有邻居正文；如检查 Redis，只有原始 Top-K 中
+   自身 score 达门槛的 Chunk 可写入，结果少于 K 是正常情况。保留原始重复命中不等于临时去重失效。
+5. 对照 `last_context_diagnostics`、历史摘录和原文，检查当前回答引用是否来自实际可见原文，
+   还是仅继承上一轮 AI 转述；L0 不代表证据完整。
+
+当前已知待补齐的边界包括空正文异常输入容错、预算裁剪对去重关联字段的保留，以及历史
+证据选择对后续检索的覆盖。低概率预算边界不应仅因普通短对话没有触发就标为已通过。
+
+## 2026-12-02 本地抽查记录（非性能基线）
+
+- 上述组合离线回归通过 105 项；不是全仓测试或真实服务压测。
+- SPD 追问保存的真实 Input 为 12 条消息、5 个 L0 历史轮次，本轮没有工具调用；
+  Provider 输入 18,326 Token，本地估算 39,530，耗时约 14.7 秒，未触发 L1–L3。
+- SPD 上一轮两次检索共返回 5 个唯一原始 Chunk，但历史摘录只保留前三条，其中含目录，
+  第 29 页两条正文未进入下一轮结构化证据。原始工具消息仍在数据库；这是记忆选择限制，
+  不是数据库丢失或 Token 预算裁剪。
+- 储能对话中出现过一次 150 秒工具超时，后续检索恢复完成。服务端当时缺少阶段 INFO 日志，
+  无法精确归因超时阶段；成功调用的 `meta.timings` 显示 CPU 重排占主要耗时。
+- 对话中能观察到来源冲突识别，也存在过度推断、历史引用与原文边界混淆、回答过长等问题。
+  这些观察不构成事实正确率、召回率或 P95 性能承诺。
+
+原有建库耗时对比缺少可复现的硬件、语料版本和运行配置记录，不作为当前性能基线。
+新的基线应记录代码版本、语料快照、设备/线程、模型版本、候选数、批次大小、缓存命中状态、
+并发度与冷/热启动条件，并分别报告建库阶段耗时和在线查询 P50/P95。

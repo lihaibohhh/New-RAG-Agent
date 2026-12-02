@@ -129,7 +129,7 @@ async def test_online_default_still_uses_query_cache() -> None:
         reranker=FakeReranker(),
     )
 
-    result = await service.search("问题", top_k=3)
+    result = await service.search("问题", top_k=1)
 
     assert result.cache_hit is True
     assert result.cache_tier == "semantic"

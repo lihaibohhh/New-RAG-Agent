@@ -26,7 +26,7 @@ from knowledge.ingestion.infrastructure.storage import (
     CompositeVectorIndexWriter,
     JsonIngestionManifestAdapter,
 )
-from knowledge.ingestion.observability import summarize_last_run
+from knowledge.ingestion.observability import configure_progress_logging, summarize_last_run
 
 
 logger = logging.getLogger(__name__)
@@ -37,7 +37,9 @@ def _parse_one(
 ) -> tuple[str, str, list[KnowledgeDocument], str | None, float]:
     """解析一个文件；保持模块顶层以兼容 Windows spawn。"""
     file_path, file_hash, source_root, parser = args
+    configure_progress_logging()
     started = time.perf_counter()
+    logger.info("[INGESTION] 开始解析 source=%s", Path(file_path).name)
     try:
         result = asyncio.run(
             parser.parse(
@@ -139,11 +141,13 @@ class IngestionPipeline:
         )
 
     def _build_sync(self, data_dir: str) -> dict[str, Any]:
+        configure_progress_logging()
         # Chroma/SQLite 是单写模型，指纹清单也需要与批次提交保持同一临界区。
         with self._build_lock:
             return self._build_locked(data_dir)
 
     def _build_locked(self, data_dir: str) -> dict[str, Any]:
+        logger.info("[INGESTION] 开始扫描文档")
         data_path = Path(data_dir)
         if not data_path.exists():
             logger.error("[INGESTION] 数据目录不存在 path=%s", data_dir)
@@ -188,7 +192,12 @@ class IngestionPipeline:
             if hash_record.get(str(path)) != fingerprint:
                 new_files.append((path, fingerprint))
 
+        logger.info(
+            "[INGESTION] 扫描完成 total_files=%s pending_files=%s unchanged_files=%s excluded_files=%s",
+            len(all_files), len(new_files), len(all_files) - len(new_files) - len(skipped_files), len(skipped_files),
+        )
         if not new_files:
+            logger.info("[INGESTION] 本次无需建库 pending_files=0")
             all_skipped = len(skipped_files) == len(all_files)
             return {
                 "status": "no_eligible_files" if all_skipped else "up_to_date",
@@ -201,7 +210,9 @@ class IngestionPipeline:
                 "skipped_files": skipped_files,
             }
 
+        logger.info("[INGESTION] 开始检查解析服务")
         self._preflight.ensure_ready()
+        logger.info("[INGESTION] 开始初始化存储与模型")
         self._writer.initialize()
         result = self._run_pipeline(
             data_path=data_path,
@@ -242,6 +253,9 @@ class IngestionPipeline:
         total_written = 0
         batch_counter = 0
         files_done = 0
+        files_succeeded = 0
+        files_failed = 0
+        files_empty = 0
         cpu_parse_total = 0.0
 
         def flush_batch(
@@ -250,6 +264,7 @@ class IngestionPipeline:
         ) -> None:
             nonlocal total_written, batch_counter
             batch_counter += 1
+            logger.info("[INGESTION] 建库批次开始 batch=%s chunks=%s", batch_counter, len(batch_chunks))
             self._writer.write(
                 batch_chunks,
                 batch_label=f"批次#{batch_counter}",
@@ -276,10 +291,10 @@ class IngestionPipeline:
                 files_done += 1
                 cpu_parse_total += elapsed
                 if error:
+                    files_failed += 1
                     logger.error(
-                        "[INGESTION] 文档解析失败 path=%s error=%s",
-                        file_path,
-                        error,
+                        "[INGESTION] 解析进度 %s/%s status=failed source=%s elapsed=%.1fs error=%s",
+                        files_done, len(new_files), Path(file_path).name, elapsed, error,
                     )
                     if fail_fast:
                         raise RuntimeError(
@@ -287,9 +302,18 @@ class IngestionPipeline:
                         )
                     continue
                 if not chunks:
-                    logger.warning("[INGESTION] 文档无可写内容 path=%s", file_path)
+                    files_empty += 1
+                    logger.warning(
+                        "[INGESTION] 解析进度 %s/%s status=empty source=%s elapsed=%.1fs",
+                        files_done, len(new_files), Path(file_path).name, elapsed,
+                    )
                     continue
 
+                files_succeeded += 1
+                logger.info(
+                    "[INGESTION] 解析进度 %s/%s status=success source=%s chunks=%s elapsed=%.1fs",
+                    files_done, len(new_files), Path(file_path).name, len(chunks), elapsed,
+                )
                 buffer.append((file_path, file_hash, chunks))
                 buffer_chunk_count = sum(len(items) for _, _, items in buffer)
                 while buffer_chunk_count >= batch_size:
@@ -323,6 +347,10 @@ class IngestionPipeline:
                 tail_done = {path: fingerprint for path, fingerprint, _ in buffer}
                 flush_batch(tail_chunks, tail_done)
         except BaseException:
+            logger.exception(
+                "[INGESTION] 建库中止 processed=%s/%s succeeded=%s failed=%s empty=%s written_chunks=%s",
+                files_done, len(new_files), files_succeeded, files_failed, files_empty, total_written,
+            )
             if pool is not None:
                 pool.terminate()
                 pool.join()
@@ -333,6 +361,10 @@ class IngestionPipeline:
                 pool.join()
 
         wall_elapsed = time.perf_counter() - wall_started
+        logger.info(
+            "[INGESTION] 建库流程结束 processed=%s/%s succeeded=%s failed=%s empty=%s written_chunks=%s elapsed=%.1fs",
+            files_done, len(new_files), files_succeeded, files_failed, files_empty, total_written, wall_elapsed,
+        )
         parallel_ratio = round(cpu_parse_total / wall_elapsed, 2) if wall_elapsed else 0
         logger.info(
             "[INGESTION] 解析完成 wall_seconds=%.2f cpu_seconds=%.2f workers=%s ratio=%s",

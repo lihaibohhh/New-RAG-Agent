@@ -14,6 +14,8 @@ from knowledge.contracts import (
 
 
 class RagService(Protocol):
+    async def get_chunks_by_ids(self, chunk_ids: list[str] | tuple[str, ...]) -> tuple[StoredChunk, ...]: ...
+
     async def search(
         self,
         query: str,

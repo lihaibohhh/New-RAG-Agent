@@ -1,39 +1,3 @@
-"""
-dataset_generator.py
-────────────────────
-从已有 PDF 研报 chunks 中，用 LLM 自动生成评测 QA 对。
-
-输出格式（JSONL，每行一条）：
-{
-  "schema_version": 3,
-  "case_id":      "rag_a1b2c3d4e5f6",
-  "question":     "比亚迪2023年第三季度毛利率是多少？",
-  "ground_truth": "根据研报，比亚迪2023年Q3毛利率为22.1%，同比提升3.2个百分点。",
-  "answerable":   true,
-  "gold_chunk_ids": ["chunk-id"],
-  "gold_sources": [{"source_file": "半导体/中芯国际_2023Q3点评.pdf", "pages": [5]}],
-  "source_file":  "半导体/中芯国际_2023Q3点评.pdf",
-  "page":         5,
-  "industry":     "半导体",
-  "reasoning_scope": "single_chunk",
-  "gold_evidence": [{"chunk_id": "chunk-id", "quote": "原文引文"}],
-  "evidence_validation": {"status": "passed"},
-  "review_status": "pending",
-  "chunk_text":   "...(原始chunk，评测时用于校验)..."
-}
-
-用法：
-    # 在 src/ 目录下执行（cd src）
-    python eval/dataset_generator.py \
-        --data_dir ./data \
-        --output   eval/results/eval_dataset_docling_v1.candidate.jsonl \
-        --n_per_chunk 1 \
-        --max_chunks 200 \
-        --multi_chunk_ratio 0.25 \
-        --no_answer_count 20 \
-        --seed 42
-"""
-
 import hashlib
 import random
 import re

@@ -416,6 +416,9 @@ class LocalRagService(RetrievalApplicationService):
         )
         return tuple(chunks)
 
+    async def get_chunks_by_ids(self, chunk_ids: list[str] | tuple[str, ...]) -> tuple[StoredChunk, ...]:
+        return tuple(await self._chunk_corpus.get_chunks_by_ids(chunk_ids))
+
     def read_chunks_sync(
         self,
         *,
