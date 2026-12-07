@@ -1,135 +1,45 @@
+"""Local结构化入口与实际PDF阅读顺序回归。"""
 from __future__ import annotations
 
-from typing import Any
+import threading
 
-from langchain_core.documents import Document
+import pytest
 
 from knowledge.ingestion.contracts import ParseRequest
+from knowledge.ingestion.document_processing import JsonDocumentStore
 from knowledge.ingestion.infrastructure.parsing import local_pdf
-from knowledge.ingestion.infrastructure.parsing.local_pdf import (
-    LocalPdfParserAdapter,
-)
+from knowledge.ingestion.infrastructure.parsing.local_document import _detect_and_sort_columns
+from knowledge.ingestion.infrastructure.parsing.local_pdf import LocalPdfParserAdapter
 
 
-def test_local_pdf_splitter_uses_embedding_tokenizer(monkeypatch) -> None:
-    tokenizer = object()
-    captured: dict[str, Any] = {}
-    expected_splitter = object()
+@pytest.mark.asyncio
+async def test_local_adapter_normalizes_request_and_extracts_off_event_loop(tmp_path, monkeypatch):
+    event_thread = threading.get_ident()
+    captured = {}
+    expected = object()
 
-    monkeypatch.setattr(local_pdf, "_load_chunk_tokenizer", lambda _name: tokenizer)
+    def extract(request, store, *, precheck_tables):
+        captured.update(request=request, store=store, precheck=precheck_tables,
+                        thread=threading.get_ident())
+        return expected
 
-    def fake_factory(received_tokenizer: object, **kwargs: Any) -> object:
-        captured["tokenizer"] = received_tokenizer
-        captured.update(kwargs)
-        return expected_splitter
-
-    monkeypatch.setattr(
-        local_pdf.RecursiveCharacterTextSplitter,
-        "from_huggingface_tokenizer",
-        staticmethod(fake_factory),
+    monkeypatch.setattr(local_pdf, "load_structured_document", extract)
+    store = JsonDocumentStore(tmp_path)
+    result = await LocalPdfParserAdapter().parse_document(
+        ParseRequest(" report.pdf "), store=store, precheck_tables=True,
     )
-
-    splitter, loaded_tokenizer = local_pdf._create_text_splitter(
-        tokenizer_name="BAAI/bge-small-zh-v1.5",
-        chunk_size=448,
-        chunk_overlap=48,
-    )
-
-    assert splitter is expected_splitter
-    assert loaded_tokenizer is tokenizer
-    assert captured["tokenizer"] is tokenizer
-    assert captured["chunk_size"] == 448
-    assert captured["chunk_overlap"] == 48
-    assert captured["separators"][:2] == ["\n\n", "\n"]
+    assert result is expected
+    assert captured["request"].file_path == "report.pdf"
+    assert captured["store"] is store and captured["precheck"] is True
+    assert captured["thread"] != event_thread
 
 
-def test_local_pdf_adapter_forwards_shared_pdf_chunking_policy(monkeypatch) -> None:
-    captured: dict[str, Any] = {}
-
-    def fake_loader(file_path: str, **kwargs: Any) -> list[object]:
-        captured["file_path"] = file_path
-        captured.update(kwargs)
-        return []
-
-    monkeypatch.setattr(local_pdf, "load_pdf_with_layout", fake_loader)
-    adapter = LocalPdfParserAdapter(
-        chunking_max_tokens=448,
-        chunking_overlap_tokens=48,
-        chunking_tokenizer="BAAI/bge-small-zh-v1.5",
-    )
-
-    result = adapter._parse_sync(ParseRequest(file_path="report.pdf"))
-
-    assert result.parser_name == "local"
-    assert captured == {
-        "file_path": "report.pdf",
-        "source_root": None,
-        "chunk_size": 448,
-        "chunk_overlap": 48,
-        "tokenizer_name": "BAAI/bge-small-zh-v1.5",
-    }
-
-
-def test_local_pdf_adapter_rejects_invalid_token_budget() -> None:
-    for kwargs in (
-        {"chunking_max_tokens": 63},
-        {"chunking_max_tokens": 448, "chunking_overlap_tokens": 448},
-        {"chunking_tokenizer": " "},
-    ):
-        try:
-            LocalPdfParserAdapter(**kwargs)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError("无效的本地 PDF Token 分块配置应被拒绝")
-
-
-def test_local_pdf_splitter_rejects_budget_at_model_hard_limit(monkeypatch) -> None:
-    class Tokenizer:
-        model_max_length = 512
-
-    monkeypatch.setattr(local_pdf, "_load_chunk_tokenizer", lambda _name: Tokenizer())
-
-    try:
-        local_pdf._create_text_splitter(
-            tokenizer_name="BAAI/bge-small-zh-v1.5",
-            chunk_size=512,
-            chunk_overlap=48,
+@pytest.mark.asyncio
+async def test_local_adapter_rejects_empty_request_before_extraction(tmp_path):
+    with pytest.raises(ValueError, match="路径不能为空"):
+        await LocalPdfParserAdapter().parse_document(
+            ParseRequest(" "), store=JsonDocumentStore(tmp_path),
         )
-    except ValueError as exc:
-        assert "预留空间" in str(exc)
-    else:
-        raise AssertionError("本地 PDF 分块不得顶满 Embedding 模型硬上限")
-
-
-class _Splitter:
-    def split_text(self, text):
-        return [text]
-
-
-class _Tokenizer:
-    model_max_length = 512
-
-    def encode(self, text, **kwargs):
-        return list(text)
-
-
-def test_table_separates_text_runs_and_chunk_indices() -> None:
-    table = Document(page_content="| A |", metadata={"chunk_id": "t", "doc_type": "table"})
-    elements = [
-        {"text": "上方正文", "bbox": (10, 10, 90, 20)},
-        {"text": "表格", "bbox": (10, 30, 90, 50), "document": table},
-        {"text": "下方正文", "bbox": (10, 60, 90, 70)},
-    ]
-    documents = local_pdf._chunk_page_elements(
-        elements, splitter=_Splitter(), tokenizer=_Tokenizer(), filename="a.pdf",
-        file_path="a.pdf", page=1, industry=None,
-    )
-    assert [d.page_content for d in documents] == ["上方正文", "| A |", "下方正文"]
-    assert [d.metadata["chunk_id"] for d in documents] == [
-        "a.pdf::page_1::chunk_0", "t", "a.pdf::page_1::chunk_1",
-    ]
-
 
 def test_columns_and_spanning_table_keep_reading_order() -> None:
     def block(text, bbox):
@@ -142,11 +52,11 @@ def test_columns_and_spanning_table_keep_reading_order() -> None:
         block("right-top", (65, 10, 95, 20)),
         block("left-bottom", (5, 70, 35, 80)),
     ]
-    assert [b["text"] for b in local_pdf._detect_and_sort_columns(elements, 100)] == [
+    assert [b["text"] for b in _detect_and_sort_columns(elements, 100)] == [
         "left-top", "right-top", "spanning-table", "left-bottom", "right-bottom",
     ]
     # 单栏表格与左右栏元素都进入排序，而非提前添加表格。
-    assert [b["text"] for b in local_pdf._detect_and_sort_columns([
+    assert [b["text"] for b in _detect_and_sort_columns([
         block("left-after", (5, 40, 35, 50)),
         block("right", (65, 10, 95, 20)),
         block("left-table", (5, 25, 35, 35)),
@@ -155,7 +65,7 @@ def test_columns_and_spanning_table_keep_reading_order() -> None:
 
 
 def test_overlapping_spanning_element_marks_order_unreliable() -> None:
-    blocks = local_pdf._detect_and_sort_columns([
+    blocks = _detect_and_sort_columns([
         {"text": "left", "bbox": (5, 20, 35, 60)},
         {"text": "right", "bbox": (65, 20, 95, 60)},
         {"text": "wide", "bbox": (5, 40, 95, 70)},
@@ -164,10 +74,11 @@ def test_overlapping_spanning_element_marks_order_unreliable() -> None:
     assert all(b["reading_order_reliable"] is False for b in blocks)
 
 
-def test_real_local_pdf_preserves_table_barrier_and_cross_page_neighbors(tmp_path, monkeypatch) -> None:
+@pytest.mark.asyncio
+async def test_real_local_pdf_preserves_table_barrier_and_cross_page_neighbors(tmp_path) -> None:
     import fitz
 
-    from knowledge.ingestion.parsing import annotate_pdf_adjacency
+    from knowledge.ingestion.document_processing import DocumentProcessor, JsonDocumentStore, to_parse_result
 
     path = tmp_path / "report.pdf"
     with fitz.open() as pdf:
@@ -185,10 +96,14 @@ def test_real_local_pdf_preserves_table_barrier_and_cross_page_neighbors(tmp_pat
         page = pdf.new_page(width=600, height=800)
         page.insert_text((60, 100), "Continued on page two.")
         pdf.save(path)
-    monkeypatch.setattr(local_pdf, "_create_text_splitter", lambda **kwargs: (_Splitter(), _Tokenizer()))
-    parsed = annotate_pdf_adjacency(LocalPdfParserAdapter()._parse_sync(ParseRequest(file_path=str(path))))
-    assert [c.doc_type for c in parsed.chunks] == ["text", "table", "text", "text"]
-    before, table, after, continued = parsed.chunks
+    document = await LocalPdfParserAdapter().parse_document(
+        ParseRequest(file_path=str(path)), store=JsonDocumentStore(tmp_path / "evidence")
+    )
+    parsed = to_parse_result(DocumentProcessor(count_tokens=len).process(document))
+    assert [c.doc_type for c in parsed.chunks] == ["text", "table", "table", "text", "text"]
+    before, overview, table, after, continued = parsed.chunks
+    assert overview.metadata["entry_role"] == "table_overview"
+    assert table.metadata["entry_role"] == "table_rows"
     assert "Before the table." in before.content
     assert "After the table." in after.content
     assert "next_chunk_id" not in before.metadata

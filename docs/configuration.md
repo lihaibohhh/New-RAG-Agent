@@ -189,17 +189,17 @@ DOCLING_BASE_URL=http://127.0.0.1:5001
 DOCLING_MAX_PDF_PAGES=200
 DOCLING_CHUNKING_MAX_TOKENS=448
 DOCLING_CHUNKING_TOKENIZER=BAAI/bge-small-zh-v1.5
-DOCLING_CHUNKING_MERGE_PEERS=true
-DOCLING_PRESERVE_TABLES=true
 
 HF_HUB_OFFLINE=true
 TRANSFORMERS_OFFLINE=true
 ```
 
-`auto` 模式只把扫描、图像密集、表格密集、多栏或本地解析质量不足的 PDF 转交
-Docling。`DOCLING_CHUNKING_MAX_TOKENS` 同时约束 Docling 与本地 PDF 正文，
-Tokenizer 默认与 `EMBEDDING_MODEL` 对齐；其他文本格式的解析策略不受影响。
-开启 `DOCLING_PRESERVE_TABLES` 时，同一 Docling 表格的
-分片会在入库前按文档引用重新合并，因此大表可以超过文本 Token 上限并作为一个块保存。
+`auto`模式结合文档画像初选Local/Docling；Local质量不合格时，启用的Docling仍可整篇接管。
+`DOCLING_CHUNKING_MAX_TOKENS`和`DOCLING_CHUNKING_TOKENIZER`保留现有配置名，
+只在统一`DocumentProcessor`中控制两种PDF解析器产物的检索表示，默认448 Token，包含特殊Token。
+Tokenizer默认与`EMBEDDING_MODEL`对齐；显式设置时需保持一致，其他文件格式不受影响。
+原始父表完整保存，索引生成表级入口及限长行组，不再使用上游Chunk接口或重新合并长Chunk。
+旧`DOCLING_CHUNKING_MERGE_PEERS`、`DOCLING_PRESERVE_TABLES`已移除，应从本地部署配置中移除。
+`DOCLING_STRICT_MODE`仅控制服务就绪预检，不能放宽质量准入或允许失败Local回填。
 这些参数只影响之后的解析任务，已有文档需要重新入库才会生效。完整阈值以
 [.env.example](../.env.example) 为准。

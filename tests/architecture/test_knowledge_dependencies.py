@@ -17,6 +17,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 KNOWLEDGE_ROOT = PROJECT_ROOT / "knowledge"
 
 FORBIDDEN_DEPENDENCIES: dict[str, tuple[str, ...]] = {
+    "knowledge.ingestion.infrastructure.parsing.local_document": (
+        "knowledge.ingestion.infrastructure.parsing.local_pdf",
+    ),
     "knowledge.rag": (
         "knowledge.ingestion",
         "knowledge.runtime",

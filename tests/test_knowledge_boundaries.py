@@ -110,6 +110,10 @@ def test_ingestion_owns_internal_contracts_and_adapters() -> None:
         "docling_pdf.py",
         "local_pdf.py",
         "other_documents.py",
+        "docling_document.py",
+        "local_document.py",
+        "document_support.py",
+        "tokenization.py",
     }
     assert (ingestion_root / "pdf_routing.py").is_file()
     assert (ingestion_root / "infrastructure" / "storage.py").is_file()
@@ -296,6 +300,7 @@ def test_single_worker_ingestion_does_not_create_process_pool(
             [KnowledgeDocument("content")],
             None,
             0.01,
+            None,
         )
 
     monkeypatch.setattr(ingestion_service_module, "Pool", reject_pool)

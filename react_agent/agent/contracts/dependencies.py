@@ -8,7 +8,7 @@ from types import MappingProxyType
 from typing import Callable, Mapping
 from collections.abc import Awaitable, Sequence
 
-from knowledge.contracts import StoredChunk
+from knowledge.contracts import StoredChunk, TableEvidence
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.tools import BaseTool
@@ -46,6 +46,7 @@ class AgentDependencies:
     model_context_window_tokens: int | None = None
     reserved_completion_tokens: int = 8192
     chunk_reader: Callable[[list[str]], Awaitable[Sequence[StoredChunk]]] | None = None
+    table_reader: Callable[..., Awaitable[Sequence[TableEvidence]]] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.config, AgentContext):

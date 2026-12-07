@@ -115,9 +115,17 @@ DOCLING_PARSER_MODE=auto
 DOCLING_BASE_URL=http://127.0.0.1:5001
 DOCLING_CHUNKING_MAX_TOKENS=448
 DOCLING_CHUNKING_TOKENIZER=BAAI/bge-small-zh-v1.5
-DOCLING_CHUNKING_MERGE_PEERS=true
-DOCLING_PRESERVE_TABLES=true
+INGESTION_EVIDENCE_STORE_PATH=./data/knowledge/evidence
 ```
+
+正式PDF路径请求原生结构，再由统一处理包生成受Token预算约束的检索单元，完整表格和图像资产独立保存。
+上述Token参数只由统一处理层消费，适用于Local与Docling；旧分块接口及其MERGE_PEERS/PRESERVE_TABLES配置已移除。
+Compose将证据固定到`/app/data/knowledge/evidence`，已有`./data/knowledge`挂载会持久化它。
+正式结构化路径质量失败不会因`DOCLING_STRICT_MODE=false`而回填Local；关闭Docling时不合格Local文件将隔离。
+`DOCLING_PARSER_MODE=local`表示先Local，启用Docling后仍可整篇质量接管。批次是否因隔离文件停止由`RAG_INGESTION_FAIL_FAST`控制。
+候选快照和准入报告保存在证据目录的assets/quality中，未通过文件不产生成功哈希记录。
+切换代码不会自动重处理未变文件；统一重建需配套新的证据目录、Chunk库、向量库和哈希清单，具体边界见
+[建库处理包](../knowledge/ingestion/document_processing/README.md)。
 
 启动服务：
 
@@ -161,7 +169,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml restart knowledge
 重新创建知识库服务前应确认没有正在执行的建库或查询任务。
 
 `auto` 模式会根据扫描特征、图片比例、表格、多栏布局和本地解析质量选择解析器。
-Docling 与本地 PDF 正文默认限制为 448 Token；同一表格的 Docling 分片会在入库前重新合并。
+Local/Docling均返回原始结构，统一处理层对正文、表级、行组和图片文字入口实施默认448 Token预算；完整父表独立保存，超长不可拆行保留原文并记录未索引诊断。
 Docling 与 Knowledge Service 共用 `data/model_cache`，首次使用新 Tokenizer 时下载一次，
 后续容器重建继续复用。超过 `DOCLING_MAX_PDF_PAGES` 的文档会在解析前拒绝。
 

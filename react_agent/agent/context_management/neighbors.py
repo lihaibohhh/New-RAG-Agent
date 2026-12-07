@@ -9,6 +9,7 @@ from dataclasses import replace
 from langchain_core.messages import ToolMessage
 
 from agent_tools.contracts.results import decode_tool_result
+from agent_tools.contracts.table_evidence import table_evidence_item
 from react_agent.agent.contracts.dependencies import AgentDependencies, ToolCapability
 from react_agent.agent.contracts.state import State
 from react_agent.agent.context_management.segmentation import segment_current_turn
@@ -16,11 +17,15 @@ from react_agent.agent.tool_flow import decode_retrieval_outcome
 
 logger = logging.getLogger(__name__)
 
+# 初版只自动补充能完整展示的短表；来源与提示文字也计入单表预算。
+_AUTO_TABLE_MAX_CHARS = 1200
+_AUTO_TABLE_MAX_COUNT = 2
+
 
 async def expand_neighbor_context(
     state: State, dependencies: AgentDependencies
 ) -> State:
-    """每次 RAG 返回最多补充六个唯一正文，缺失和读取失败时保留原始结果。"""
+    """临时补充最多六个正文、两张完整短表；长表和读取失败时跳过。"""
     reader = dependencies.chunk_reader
     messages = list(state.messages)
     start = len(segment_current_turn(messages).completed)
@@ -71,9 +76,9 @@ async def expand_neighbor_context(
                     ):
                         continue
                     candidates.setdefault(neighbor_id, []).append((anchor_id, role))
-            if not candidates or len(candidates) > 100:
-                continue
-            neighbors = {item.chunk_id: item for item in await reader(list(candidates))}
+            neighbors = {
+                item.chunk_id: item for item in await reader(list(candidates))
+            } if candidates and len(candidates) <= 100 else {}
             additions = []
             for neighbor_id, relations in candidates.items():
                 neighbor = neighbors.get(neighbor_id)
@@ -109,13 +114,53 @@ async def expand_neighbor_context(
                 seen.add(neighbor_id)
                 if len(additions) == 6:
                     break
+            table_reader = dependencies.table_reader
+            if table_reader is not None:
+                sources = [(item, identifier) for identifier, item in stored.items()
+                           if identifier in anchors
+                           and item.metadata.source_file == anchors[identifier].source_file]
+                sources.extend(
+                    (neighbors[item["chunk_id"]], item["anchor_chunk_id"])
+                    for item in additions
+                )
+                table_keys = set()
+                for source, attachment_id in sources:
+                    if len(table_keys) >= _AUTO_TABLE_MAX_COUNT:
+                        break
+                    if source.metadata.doc_type != "text" or not source.metadata.get("adjacent_table_block_ids_json"):
+                        continue
+                    try:
+                        tables = await table_reader(
+                            source.chunk_id, row_start=0, max_chars=_AUTO_TABLE_MAX_CHARS,
+                        )
+                        for table in tables:
+                            key = (table.document_id, table.table_block_id)
+                            if key in table_keys or len(table_keys) >= _AUTO_TABLE_MAX_COUNT:
+                                continue
+                            if table.source_file != source.metadata.source_file:
+                                continue
+                            # 始终从头试读一次，部分行及续读提示不自动送入模型。
+                            if (table.truncated or table.next_row_start is not None
+                                    or "table_relations_unconfirmed" in table.issues
+                                    or "table_headers_unknown" in table.issues):
+                                continue
+                            addition = table_evidence_item(table)
+                            if len(addition["content"]) > _AUTO_TABLE_MAX_CHARS:
+                                continue
+                            addition["attachment_anchor_id"] = attachment_id
+                            additions.append(addition)
+                            table_keys.add(key)
+                    except Exception as exc:
+                        logger.warning("表格补充读取失败，保留原始结果：%s", type(exc).__name__)
             if not additions:
                 continue
             payload = decode_tool_result(message.content)
             original = payload["data"]["results"]
             grouped: dict[str, list[dict]] = {}
             for item in additions:
-                grouped.setdefault(item["anchor_chunk_id"], []).append(item)
+                grouped.setdefault(
+                    item.get("attachment_anchor_id", item["anchor_chunk_id"]), []
+                ).append(item)
             results = []
             for raw in original:
                 anchor_id = raw.get("chunk_id", "")
@@ -126,7 +171,8 @@ async def expand_neighbor_context(
             payload["data"]["results"] = results
             payload.setdefault("meta", {}).update(
                 anchor_count=len(original),
-                neighbor_count=len(additions),
+                neighbor_count=sum(item.get("supplement_kind") != "table" for item in additions),
+                table_count=sum(item.get("supplement_kind") == "table" for item in additions),
                 total_results=len(results),
                 transient_neighbor_expansion=True,
                 visible_results=len(results),
@@ -220,9 +266,13 @@ def _deduplicate_current_rag(messages: list, start: int, names: frozenset[str]) 
                 if isinstance(item, dict)
             ),
             neighbor_count=sum(
-                item.get("role") == "neighbor"
+                item.get("role") == "neighbor" and item.get("supplement_kind") != "table"
                 for item in kept
                 if isinstance(item, dict)
+            ),
+            table_count=sum(
+                item.get("supplement_kind") == "table"
+                for item in kept if isinstance(item, dict)
             ),
             total_results=len(kept),
             visible_results=len(kept),

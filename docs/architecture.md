@@ -160,19 +160,30 @@ Query
 ### 相邻正文补齐与查询接口
 
 PDF 建库在最终解析顺序上记录 `sequence_index`（从 0 开始，包含非正文）、
-`adjacency_version=1` 和可选的 `previous_chunk_id` / `next_chunk_id`。
+`adjacency_version=2` 和可选的 `previous_chunk_id` / `next_chunk_id`。
 只有同一 PDF 中直接相邻、页码相同或连续且顺序可靠的两个 `text` Chunk 才连接；
 已识别的非正文、未知页码、缺页或不可靠顺序会断链，不跳过表格寻找更远正文。
 位置相邻不承诺主题相同，也不代表图表语义识别已经完成。
 
-Local 解析按正文/表格版面顺序输出，在表格边界分别分块；其图片块直接跳过，未生成显式
-图片边界，因此不能保证图片前后断链。Docling 按显式 `chunk_index` 排序、拒绝重复或非法
-索引，仅合并连续同表分片；缺少显式索引的结果可入库，但不建立邻居关系。
+PDF准入按文档和块分级：`BlockInfo.quality_state`为usable/uncertain/excluded。文档级故障拒绝整篇；局部隔离块保留原文，但不进入索引、正文邻接或父表回取；未确认表在检索与显式回取中均有提示，不自动补表。
+Local重试条件独立于最终准入，早停候选不得在Docling失败后回填。审计区分accepted、accepted_with_warnings、accepted_partial及rejected；批次details.quality_files报告部分可用文件及块计数。
+
+新结构化PDF路径使用`adjacency_version=2`：以完整原始Block序列计算关系，图片、表格、目录、章节及不可靠顺序阻断正文邻接。
+旧直接解析接口和版本1邻接生成已移除，不再依据剩余Chunk顺序推断关系。
+正文到表格只连接同页原始Block直接相邻的对象，记录块ID引用；原始证据不拼入索引正文。
 
 Agent 构造当前轮模型输入（含 Finalizer）时，按 ID 临时读取相邻正文，每次 RAG 最多新增
 6 个邻居，排除当前轮全部 Anchor ID 后去重。缺失、非正文、跨来源或读取失败时不追加。
 同一用户轮次中的 RAG 正文进一步按 ID 去重，Anchor 优先，同为 Anchor 优先保留更完整正文；
 只剩重复内容的 ToolMessage 保留协议外壳及引用。该步骤不额外扣减 RAG 工具次数。
+
+同一步骤只自动补充与正文显式邻接的完整短表，最多2张、每张含来源最多1200字符，合计最多2400字符，由Knowledge服务读取原始证据而不是重新解析PDF。
+始终从头试读一次；结果部分截断、有续读位置或最终展示超限则跳过，不自动附加长表片段或继续读取。直接表格命中也不自动扩展父表。
+公共`TableEvidence`包含行范围、完整性、来源、解析诊断和续读位置；小表完整返回，长表保留完整行组后分页。
+受鉴权保护的`POST /api/v1/table-evidence`只允许读取指定命中对应的父表或相邻表，不允许任意路径读取。
+Agent通过现有RAG工具的读表参数继续读取，显式调用仍计入原有软/硬预算；相同范围拦截、不同范围可续读。
+此显式接口和长表证据保留为独立能力，不能与自动短表补充混为一项。当前阶段仅完善框架，指定文档/页码访问与复杂语义关联留待后续升级。
+预算不足时表格正文整体省略并保留重读位置，避免把半行数字作为可见证据。
 
 缓存和 Checkpoint 工具消息保留各次原始 Top-K，仍可能含重复命中；邻居不写入工具消息或
 派生证据摘录。每次输入重新扩展，历史用户轮次不扩展。恢复执行需重读当前库，Checkpoint
@@ -202,7 +213,8 @@ RAG 结果尽量保留：
 ```text
 PDF / DOCX / TXT / Markdown / CSV / Excel
   → DocumentParsingService
-  → PDF Router / Basic Parser / Table Parser
+  → PDF：Router → Local/Docling → ParsedDocument → 证据保存与质量检查
+  → PDF：DocumentProcessor → RetrievalUnit（非PDF沿用Basic/Table Parser）
   → ParseResult / ParsedChunk
   → KnowledgeDocument
   → Chunk Store + Chroma

@@ -289,7 +289,10 @@ def _project_retrieval_payload(
         item: dict[str, Any] = {"chunk_id": evidence.chunk_id}
         if evidence.source_pages:
             item["source_pages"] = list(evidence.source_pages)
-        for key in ("role", "position", "anchor_chunk_id"):
+        for key in (
+            "role", "position", "anchor_chunk_id", "supplement_kind", "table_block_id",
+            "row_start", "row_end", "total_rows", "next_row_start", "issues",
+        ):
             if key in raw:
                 item[key] = raw[key]
         if "source" in raw:
@@ -301,6 +304,19 @@ def _project_retrieval_payload(
         else:
             item["source_page"] = evidence.source_page
         body = evidence.content
+        if raw.get("supplement_kind") == "table":
+            item.update(content=body, content_truncated=evidence.content_truncated)
+            visible.append(item)
+            if len(_dump(projected)) > limit:
+                item.update(
+                    content="表格正文因上下文预算未展示；请按anchor_chunk_id及table_block_id重新读取所需行。",
+                    content_truncated=True,
+                    next_row_start=raw.get("row_start", 0),
+                )
+                if len(_dump(projected)) > limit:
+                    visible.pop()
+                    break
+            continue
         maximum_excerpt = min(
             len(body), max(0, limit // max(len(outcome.evidence), 1) // 3)
         )

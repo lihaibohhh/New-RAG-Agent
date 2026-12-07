@@ -68,6 +68,7 @@ class ParseResult:
     warnings: tuple[str, ...] = ()
     ocr_policy: OcrPolicy | None = None
     route_reasons: tuple[str, ...] = ()
+    skip_reason: Literal["navigation_only"] | None = None
 
     @property
     def has_content(self) -> bool:

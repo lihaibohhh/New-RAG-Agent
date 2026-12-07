@@ -1,83 +1,99 @@
-from __future__ import annotations
-
+"""结构化PDF的邻接、原始边界和入库引用回归。"""
 from dataclasses import replace
 
 import pytest
 
-from knowledge.ingestion.contracts import ParseRequest, ParseResult, ParsedChunk
-from knowledge.ingestion.parsing import (
-    DocumentParsingService,
-    annotate_pdf_adjacency,
-    parse_result_to_documents,
-)
 from knowledge.foundation.chunk_store import SQLiteChunkStoreAdapter
+from knowledge.ingestion.contracts import ParseResult, ParsedChunk
+from knowledge.ingestion.document_processing import (
+    BlockInfo, DocumentProcessor, FigureBlock, ParsedDocument,
+    SourceRegion, TableBlock, TableCell, TextBlock, to_parse_result,
+)
+from knowledge.ingestion.parsing import annotate_pdf_adjacency, parse_result_to_documents
 
 
-def chunk(identifier: str, page: int = 1, kind: str = "text", **metadata) -> ParsedChunk:
-    return ParsedChunk(
-        content=f"正文 {identifier}", source_file="report.pdf", source_page=page,
-        source_pages=(page,), chunk_id=identifier, doc_type=kind, metadata=metadata,
-    )
+def info(identifier, page=1, *, reliable=True):
+    return BlockInfo(identifier, "report", (SourceRegion(page),) if page else (),
+                     issues=() if reliable else ("reading_order_unavailable",))
 
 
-def result(*chunks: ParsedChunk) -> ParseResult:
-    return ParseResult(source_file="report.pdf", parser_name="test", chunks=chunks)
+def text(identifier, page=1, *, reliable=True):
+    return TextBlock(info(identifier, page, reliable=reliable), f"正文 {identifier}")
 
 
-def test_neighbors_cross_pages_but_never_skip_tables() -> None:
-    original = result(chunk("a"), chunk("b", 2), chunk("t", 2, "table"), chunk("c", 2), chunk("d", 3))
+def parsed(*blocks):
+    document = ParsedDocument("report", "report.pdf", "test", blocks)
+    return to_parse_result(DocumentProcessor(count_tokens=len).process(document))
+
+
+def table(identifier, page):
+    return TableBlock(info(identifier, page), 2, 1, (
+        TableCell(0, 1, 0, 1, "Metric", column_header=True),
+        TableCell(1, 2, 0, 1, "100"),
+    ))
+
+
+def test_neighbors_cross_pages_but_never_skip_tables():
+    original = parsed(text("a"), text("b", 2), table("t", 2), text("c", 2), text("d", 3))
     annotated = annotate_pdf_adjacency(original)
-    a, b, table, c, d = [item.metadata for item in annotated.chunks]
-    assert a["next_chunk_id"] == "b" and "previous_chunk_id" not in a
-    assert b["previous_chunk_id"] == "a" and "next_chunk_id" not in b
-    assert "previous_chunk_id" not in table and "next_chunk_id" not in table
-    assert c["next_chunk_id"] == "d" and "previous_chunk_id" not in c
-    assert d["previous_chunk_id"] == "c" and "next_chunk_id" not in d
-    assert [item.metadata["sequence_index"] for item in annotated.chunks] == list(range(5))
-    assert all(item.metadata["adjacency_version"] == 1 for item in annotated.chunks)
+    a, b, c, d = [item for item in annotated.chunks if item.doc_type == "text"]
+    assert a.metadata["next_chunk_id"] == b.chunk_id
+    assert "next_chunk_id" not in b.metadata and "previous_chunk_id" not in c.metadata
+    assert c.metadata["next_chunk_id"] == d.chunk_id
+    assert d.metadata["previous_chunk_id"] == c.chunk_id
+    assert all(item.metadata["adjacency_version"] == 2 for item in annotated.chunks)
     assert annotate_pdf_adjacency(annotated) == annotated
-    assert original.chunks[0].metadata == {}
+    assert "sequence_index" not in original.chunks[0].metadata
 
 
-@pytest.mark.parametrize("right", [
-    chunk("b", 3), chunk("b", 0), chunk("b", reading_order_reliable=False),
-    replace(chunk("b"), source_page=None, source_pages=()),
-    chunk("b", kind="image"),
+@pytest.mark.parametrize("right", [text("b", 3), text("b", None), text("b", 2, reliable=False)])
+def test_unreliable_unknown_or_missing_page_boundaries_break_links(right):
+    result = parsed(text("a"), right)
+    assert "next_chunk_id" not in result.chunks[0].metadata
+    assert "previous_chunk_id" not in result.chunks[-1].metadata
+
+
+@pytest.mark.parametrize("barrier", [
+    FigureBlock(info("image")),
+    TextBlock(replace(info("toc"), role="toc"), "目录"),
+    TextBlock(replace(info("excluded"), quality_state="excluded"), "隔离文字"),
 ])
-def test_unreliable_unknown_or_nontext_boundaries_break_links(right) -> None:
-    annotated = annotate_pdf_adjacency(result(chunk("a", next_chunk_id="stale"), right))
-    assert "next_chunk_id" not in annotated.chunks[0].metadata
-    assert "previous_chunk_id" not in annotated.chunks[1].metadata
+def test_unindexed_blocks_still_break_adjacency(barrier):
+    result = parsed(text("a"), barrier, text("b", 2))
+    assert len(result.chunks) == 2
+    assert "next_chunk_id" not in result.chunks[0].metadata
+    assert "previous_chunk_id" not in result.chunks[1].metadata
+
+
+def raw_chunk(identifier="a", source="report.pdf", **metadata):
+    return ParsedChunk("正文", source, 1, (1,), identifier, metadata=metadata)
 
 
 @pytest.mark.parametrize("chunks", [
-    (chunk("a"), chunk("a")),
-    (chunk(""),),
-    (replace(chunk("a"), source_file="other.pdf"),),
+    (raw_chunk(), raw_chunk()), (raw_chunk(""),), (raw_chunk(source="other.pdf"),),
 ])
-def test_invalid_ids_or_sources_fail_before_ingestion(chunks) -> None:
+def test_invalid_ids_or_sources_fail_before_ingestion(chunks):
     with pytest.raises(ValueError):
-        annotate_pdf_adjacency(result(*chunks))
+        annotate_pdf_adjacency(ParseResult("report.pdf", "test", chunks))
 
 
-def test_zero_based_pdf_pages_do_not_create_links() -> None:
-    parsed = annotate_pdf_adjacency(result(chunk("a", 0), chunk("b", 0)))
-    assert "next_chunk_id" not in parsed.chunks[0].metadata
+def test_old_chunk_order_does_not_recreate_neighbor_links():
+    original = ParseResult("report.pdf", "test", (
+        raw_chunk("a", next_chunk_id="b", adjacency_version=1), raw_chunk("b"),
+    ))
+    result = annotate_pdf_adjacency(original)
+    assert "next_chunk_id" not in result.chunks[0].metadata
+    assert "previous_chunk_id" not in result.chunks[1].metadata
 
 
 @pytest.mark.asyncio
-async def test_dispatch_and_chunk_store_preserve_adjacency(tmp_path) -> None:
-    class Parser:
-        async def parse(self, request):
-            return result(chunk("a"), chunk("b", 2))
-
-    service = DocumentParsingService(pdf_parser=Parser(), other_parser=Parser())
-    parsed = await service.parse(ParseRequest(file_path="report.pdf"))
-    assert parsed.chunks[0].metadata["next_chunk_id"] == "b"
-    documents = parse_result_to_documents(parsed, original_path="report.pdf")
-    assert documents[0].metadata.to_storage_dict()["next_chunk_id"] == "b"
+async def test_chunk_store_preserves_structured_adjacency(tmp_path):
+    result = parsed(text("a"), text("b", 2))
+    a, b = result.chunks
+    documents = parse_result_to_documents(result, original_path="report.pdf")
     store = SQLiteChunkStoreAdapter(database_path=str(tmp_path / "chunks.sqlite3"))
     store.write(documents, batch_label="test", global_offset=0)
-    stored = await store.list_chunks()
-    assert stored[0].metadata["next_chunk_id"] == "b"
-    assert stored[1].metadata["previous_chunk_id"] == "a"
+    stored = {c.chunk_id: c for c in await store.list_chunks()}
+    assert stored[a.chunk_id].metadata["next_chunk_id"] == b.chunk_id
+    assert stored[b.chunk_id].metadata["previous_chunk_id"] == a.chunk_id
+    assert stored[a.chunk_id].metadata["adjacency_version"] == 2

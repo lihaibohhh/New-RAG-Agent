@@ -34,8 +34,6 @@ def test_server_runtime_owns_its_environment_projection(
     monkeypatch.setenv("DOCLING_ENABLED", "true")
     monkeypatch.setenv("DOCLING_CHUNKING_MAX_TOKENS", "320")
     monkeypatch.setenv("DOCLING_CHUNKING_TOKENIZER", "test-tokenizer")
-    monkeypatch.setenv("DOCLING_CHUNKING_MERGE_PEERS", "false")
-    monkeypatch.setenv("DOCLING_PRESERVE_TABLES", "true")
     monkeypatch.setenv("RAG_INGESTION_BATCH_SIZE", "64")
 
     config = create_knowledge_settings()
@@ -47,8 +45,6 @@ def test_server_runtime_owns_its_environment_projection(
     assert config.ingestion.docling.enabled is True
     assert config.ingestion.docling.chunking_max_tokens == 320
     assert config.ingestion.docling.chunking_tokenizer == "test-tokenizer"
-    assert config.ingestion.docling.chunking_merge_peers is False
-    assert config.ingestion.docling.preserve_tables is True
     assert config.ingestion.batch.batch_size == 64
 
 
@@ -62,8 +58,6 @@ def test_docling_chunker_defaults_follow_embedding_model() -> None:
         config.ingestion.docling.chunking_tokenizer
         == "test-org/test-embedding-model"
     )
-    assert config.ingestion.docling.chunking_merge_peers is True
-    assert config.ingestion.docling.preserve_tables is True
 
 
 @pytest.mark.parametrize(
@@ -104,8 +98,6 @@ def test_server_runtime_rejects_invalid_numeric_environment(
     [
         "DOCLING_ENABLED",
         "DOCLING_STRICT_MODE",
-        "DOCLING_CHUNKING_MERGE_PEERS",
-        "DOCLING_PRESERVE_TABLES",
         "RAG_INGESTION_FAIL_FAST",
         "RERANKER_DEBUG",
     ],

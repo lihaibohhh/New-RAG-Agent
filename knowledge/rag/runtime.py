@@ -13,6 +13,7 @@ from typing import Any, Literal, TypedDict
 from knowledge.contracts import (
     RagHealthStatus,
     StoredChunk,
+    TableEvidence,
 )
 from knowledge.rag.application import RetrievalApplicationService
 from knowledge.rag.contracts import (
@@ -298,6 +299,7 @@ class LocalRagService(RetrievalApplicationService):
         embedding_provider: Callable[[], Any],
         chunk_store_provider: Callable[[], ChunkStorePort],
         knowledge_write_lock: threading.RLock,
+        evidence_store_path: str | None = None,
     ) -> None:
         profile = config.tuning.profile(device_provider())
         logger.info(
@@ -329,6 +331,12 @@ class LocalRagService(RetrievalApplicationService):
             store=chunk_store_provider(),
             legacy_source=ChromaCorpusReaderAdapter(chroma_dir=chroma_dir),
             lock=knowledge_write_lock,
+        )
+        from knowledge.rag.infrastructure.table_evidence import TableEvidenceReader
+
+        self._table_evidence = (
+            TableEvidenceReader(corpus=self._chunk_corpus, root=evidence_store_path)
+            if evidence_store_path else None
         )
         self._vector_retriever = ChromaCandidateRetriever(
             chroma_dir=chroma_dir,
@@ -418,6 +426,17 @@ class LocalRagService(RetrievalApplicationService):
 
     async def get_chunks_by_ids(self, chunk_ids: list[str] | tuple[str, ...]) -> tuple[StoredChunk, ...]:
         return tuple(await self._chunk_corpus.get_chunks_by_ids(chunk_ids))
+
+    async def read_table_evidence(
+        self, anchor_chunk_id: str, *, table_block_id: str | None = None,
+        row_start: int = 0, row_end: int | None = None, max_chars: int = 4000,
+    ) -> tuple[TableEvidence, ...]:
+        if self._table_evidence is None:
+            return ()
+        return await self._table_evidence.read(
+            anchor_chunk_id, table_block_id=table_block_id,
+            row_start=row_start, row_end=row_end, max_chars=max_chars,
+        )
 
     def read_chunks_sync(
         self,

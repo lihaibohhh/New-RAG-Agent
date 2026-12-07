@@ -7,12 +7,14 @@ from collections.abc import Callable
 from typing import Any
 
 from knowledge.ingestion.parsing import DocumentParsingService
+from knowledge.ingestion.document_processing import DocumentProcessor, JsonDocumentStore
 from knowledge.settings import IngestionSettings
 from knowledge.ingestion.infrastructure.parsing.docling_pdf import (
     DoclingPreflightAdapter,
     DoclingServiceAdapter,
 )
 from knowledge.ingestion.infrastructure.parsing.local_pdf import LocalPdfParserAdapter
+from knowledge.ingestion.infrastructure.parsing.tokenization import TokenizerTokenCounter
 from knowledge.ingestion.infrastructure.parsing.other_documents import (
     OtherDocumentParserAdapter,
 )
@@ -45,10 +47,6 @@ class LocalIngestionService(IngestionPipeline):
             request_timeout=docling_config.request_timeout,
             task_timeout=docling_config.task_timeout,
             poll_interval=docling_config.poll_interval,
-            chunking_max_tokens=docling_config.chunking_max_tokens,
-            chunking_tokenizer=docling_config.chunking_tokenizer,
-            chunking_merge_peers=docling_config.chunking_merge_peers,
-            preserve_tables=docling_config.preserve_tables,
         )
         super().__init__(
             writer=CompositeVectorIndexWriter(
@@ -74,10 +72,7 @@ class LocalIngestionService(IngestionPipeline):
     def _build_document_parser(config: IngestionSettings) -> DocumentParsingService:
         docling_config = config.docling
         pdf_parser = PdfParserRouter(
-            local_parser=LocalPdfParserAdapter(
-                chunking_max_tokens=docling_config.chunking_max_tokens,
-                chunking_tokenizer=docling_config.chunking_tokenizer,
-            ),
+            local_parser=LocalPdfParserAdapter(),
             docling_parser=DoclingServiceAdapter(
                 base_url=docling_config.base_url,
                 api_key=docling_config.api_key,
@@ -86,13 +81,8 @@ class LocalIngestionService(IngestionPipeline):
                 poll_interval=docling_config.poll_interval,
                 max_pages_per_task=docling_config.max_pages_per_task,
                 segment_retries=docling_config.segment_retries,
-                chunking_max_tokens=docling_config.chunking_max_tokens,
-                chunking_tokenizer=docling_config.chunking_tokenizer,
-                chunking_merge_peers=docling_config.chunking_merge_peers,
-                preserve_tables=docling_config.preserve_tables,
             ),
             docling_enabled=docling_config.enabled,
-            strict_mode=docling_config.strict_mode,
             mode=docling_config.parser_mode,
             image_bytes_per_page=docling_config.image_bytes_per_page,
             min_text_chars_per_page=docling_config.min_text_chars_per_page,
@@ -109,6 +99,14 @@ class LocalIngestionService(IngestionPipeline):
         return DocumentParsingService(
             pdf_parser=pdf_parser,
             other_parser=OtherDocumentParserAdapter(),
+            document_store=JsonDocumentStore(config.evidence_store_path),
+            processor=DocumentProcessor(
+                count_tokens=TokenizerTokenCounter(
+                    docling_config.chunking_tokenizer,
+                    docling_config.chunking_max_tokens,
+                ),
+                max_tokens=docling_config.chunking_max_tokens,
+            ),
         )
 
     async def close(self) -> None:

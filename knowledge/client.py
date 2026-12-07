@@ -14,6 +14,7 @@ from knowledge.contracts import (
     RagHealthStatus,
     RetrievalResult,
     StoredChunk,
+    TableEvidence,
     WarmupStatus,
     normalize_chunk_ids,
 )
@@ -25,6 +26,8 @@ from knowledge.transport import (
     IngestionRequest,
     InvalidateRequest,
     SearchRequest,
+    TableEvidenceRequest,
+    table_evidence_from_payload,
     WarmupRequest,
     evaluation_result_from_payload,
     health_status_from_payload,
@@ -143,6 +146,18 @@ class _KnowledgeHttpTransport:
 
 class HttpRagService(_KnowledgeHttpTransport):
     """直接实现RAG公共契约的Knowledge HTTP客户端。"""
+
+    async def read_table_evidence(
+        self, anchor_chunk_id: str, *, table_block_id: str | None = None,
+        row_start: int = 0, row_end: int | None = None, max_chars: int = 4000,
+    ) -> tuple[TableEvidence, ...]:
+        request = _validated_request(
+            TableEvidenceRequest, anchor_chunk_id=anchor_chunk_id,
+            table_block_id=table_block_id, row_start=row_start,
+            row_end=row_end, max_chars=max_chars,
+        )
+        payload = await self._request("POST", "/api/v1/table-evidence", json=request.model_dump(mode="json"))
+        return table_evidence_from_payload(payload)
 
     async def get_chunks_by_ids(self, chunk_ids: list[str] | tuple[str, ...]) -> tuple[StoredChunk, ...]:
         identifiers = normalize_chunk_ids(chunk_ids)
