@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 def _parse_one(
     args: tuple[str, str, str, DocumentParsingService],
-) -> tuple[str, str, list[KnowledgeDocument], str | None, float]:
+) -> tuple[str, str, list[KnowledgeDocument], str | None, float, str | None]:
     """解析一个文件；保持模块顶层以兼容 Windows spawn。"""
     file_path, file_hash, source_root, parser = args
     configure_progress_logging()
@@ -49,11 +49,15 @@ def _parse_one(
                 )
             )
         )
+        for warning in result.warnings:
+            logger.warning("[INGESTION] 解析诊断 source=%s: %s", result.source_file, warning)
         chunks = parse_result_to_documents(
             result,
             original_path=file_path,
         )
-        return file_path, file_hash, chunks or [], None, time.perf_counter() - started
+        if result.skip_reason and chunks:
+            raise ValueError("主动跳过结果不能同时包含入库文档")
+        return file_path, file_hash, chunks or [], None, time.perf_counter() - started, result.skip_reason
     except Exception as exc:
         return (
             file_path,
@@ -61,6 +65,7 @@ def _parse_one(
             [],
             f"{type(exc).__name__}: {exc}",
             time.perf_counter() - started,
+            None,
         )
 
 
@@ -212,8 +217,7 @@ class IngestionPipeline:
 
         logger.info("[INGESTION] 开始检查解析服务")
         self._preflight.ensure_ready()
-        logger.info("[INGESTION] 开始初始化存储与模型")
-        self._writer.initialize()
+        # 写入器在write中惰性初始化，纯目录输入无需加载Embedding或创建索引。
         result = self._run_pipeline(
             data_path=data_path,
             data_dir=data_dir,
@@ -256,6 +260,8 @@ class IngestionPipeline:
         files_succeeded = 0
         files_failed = 0
         files_empty = 0
+        files_intentionally_skipped = 0
+        quality_files: list[dict[str, object]] = []
         cpu_parse_total = 0.0
 
         def flush_batch(
@@ -287,7 +293,7 @@ class IngestionPipeline:
             pool = Pool(processes=workers)
             parse_results = pool.imap_unordered(_parse_one, task_args)
         try:
-            for file_path, file_hash, chunks, error, elapsed in parse_results:
+            for file_path, file_hash, chunks, error, elapsed, skip_reason in parse_results:
                 files_done += 1
                 cpu_parse_total += elapsed
                 if error:
@@ -301,6 +307,17 @@ class IngestionPipeline:
                             f"严格建库因解析失败而停止：{Path(file_path).name}（{error}）"
                         )
                     continue
+                if skip_reason:
+                    files_intentionally_skipped += 1
+                    skipped_files.append({
+                        "source_file": str(Path(file_path).relative_to(data_path)),
+                        "reason": skip_reason,
+                    })
+                    hash_record[file_path] = file_hash
+                    self._manifest.save(hash_record)
+                    logger.info("[INGESTION] 解析进度 %s/%s status=skipped source=%s reason=%s",
+                                files_done, len(new_files), Path(file_path).name, skip_reason)
+                    continue
                 if not chunks:
                     files_empty += 1
                     logger.warning(
@@ -310,9 +327,18 @@ class IngestionPipeline:
                     continue
 
                 files_succeeded += 1
+                quality_state = chunks[0].metadata.get("document_quality_state", "accepted")
+                if quality_state in {"accepted_partial", "accepted_with_warnings"}:
+                    quality_files.append({
+                        "source_file": str(Path(file_path).relative_to(data_path)),
+                        "status": quality_state,
+                        "excluded_blocks": chunks[0].metadata.get("document_excluded_blocks", 0),
+                        "uncertain_blocks": chunks[0].metadata.get("document_uncertain_blocks", 0),
+                    })
                 logger.info(
-                    "[INGESTION] 解析进度 %s/%s status=success source=%s chunks=%s elapsed=%.1fs",
-                    files_done, len(new_files), Path(file_path).name, len(chunks), elapsed,
+                    "[INGESTION] 解析进度 %s/%s status=%s source=%s chunks=%s elapsed=%.1fs",
+                    files_done, len(new_files), quality_state if quality_state != "accepted" else "success",
+                    Path(file_path).name, len(chunks), elapsed,
                 )
                 buffer.append((file_path, file_hash, chunks))
                 buffer_chunk_count = sum(len(items) for _, _, items in buffer)
@@ -374,7 +400,7 @@ class IngestionPipeline:
             parallel_ratio,
         )
 
-        if total_written == 0:
+        if total_written == 0 and files_intentionally_skipped != len(new_files):
             return {
                 "status": "no_content",
                 "data_dir": str(data_dir),
@@ -384,6 +410,8 @@ class IngestionPipeline:
                 "files_skipped": len(skipped_files),
                 "chunks_written": 0,
                 "skipped_files": skipped_files,
+                "intentionally_skipped": files_intentionally_skipped,
+                "quality_files": quality_files,
             }
         return {
             "status": "completed",
@@ -394,6 +422,8 @@ class IngestionPipeline:
             "files_skipped": len(skipped_files),
             "chunks_written": total_written,
             "skipped_files": skipped_files,
+            "intentionally_skipped": files_intentionally_skipped,
+            "quality_files": quality_files,
         }
 
     @staticmethod

@@ -188,6 +188,24 @@ def bound_retrieval_payload(payload: dict[str, Any], max_chars: int) -> str:
         if not body:
             continue
         item = {key: value for key, value in raw.items() if key != "content"}
+        if raw.get("supplement_kind") == "table":
+            item["content"] = body
+            data["results"].append(item)
+            meta["visible_results"] = meta["kept_results"] = len(data["results"])
+            while _retrieval_json_length(payload) > budget and optional_meta:
+                meta.pop(optional_meta.pop(0), None)
+            if _retrieval_json_length(payload) > budget:
+                item.update(
+                    content="表格正文因工具结果预算未展示；请按anchor_chunk_id、table_block_id及较小行范围继续读取。",
+                    content_truncated=True,
+                    next_row_start=raw.get("row_start", 0),
+                )
+            if _retrieval_json_length(payload) > budget:
+                data["results"].pop()
+                meta["visible_results"] = meta["kept_results"] = len(data["results"])
+                break
+            bodies.append(item["content"])
+            continue
         minimum = min(len(body), _MIN_VISIBLE_CONTENT_CHARS)
         item.update(content=body[:minimum] + ("…" if len(body) > minimum else ""))
         if len(body) > minimum:
@@ -211,6 +229,8 @@ def bound_retrieval_payload(payload: dict[str, Any], max_chars: int) -> str:
 
     for index, body in enumerate(bodies):
         item = data["results"][index]
+        if item.get("supplement_kind") == "table":
+            continue
         remaining_items = len(bodies) - index
         baseline = _retrieval_json_length(payload)
         share = max(0, (budget - baseline) // remaining_items)
@@ -636,13 +656,24 @@ async def _execute_tool_calls(
 
 
 def _normalized_query(tool_call: Any) -> str:
+    args = tool_call.get("args", {}) if isinstance(tool_call, dict) else {}
+    if isinstance(args, dict) and args.get("table_chunk_id") is not None:
+        # 行范围是读表操作的一部分；不同页可续读，相同范围仍受重复拦截。
+        return "table_read:" + json.dumps(
+            [args.get("table_chunk_id"), args.get("table_block_id"),
+             args.get("row_start", 0), args.get("row_end")],
+            ensure_ascii=True, separators=(",", ":"),
+        )
     return " ".join(_tool_query(tool_call).casefold().split())
 
 
 def _previous_tool_queries(messages: list[AnyMessage]) -> set[tuple[str, str]]:
     seen: set[tuple[str, str]] = set()
     last_human_index = find_last_real_human_index(messages)
+    calls = {}
     for message in messages[max(0, last_human_index) :]:
+        if isinstance(message, AIMessage):
+            calls.update({call.get("id"): call for call in message.tool_calls})
         if not isinstance(message, ToolMessage):
             continue
         payload = _try_decode(message)
@@ -651,6 +682,9 @@ def _previous_tool_queries(messages: list[AnyMessage]) -> set[tuple[str, str]]:
             continue
         query = str(payload.get("query") or "") if payload else ""
         normalized = " ".join(query.casefold().split())
+        call = calls.get(message.tool_call_id)
+        if call and isinstance(call.get("args"), dict) and call["args"].get("table_chunk_id") is not None:
+            normalized = _normalized_query(call)
         if normalized:
             seen.add((getattr(message, "name", "") or "", normalized))
     return seen

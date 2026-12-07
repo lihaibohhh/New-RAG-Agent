@@ -335,6 +335,28 @@ class RetrievalResult:
 
 
 @dataclass(frozen=True)
+class TableEvidence:
+    """按原始表格行组有界读取的证据；行范围为0起始、右开区间。"""
+
+    evidence_id: str
+    anchor_chunk_id: str
+    document_id: str
+    table_block_id: str
+    source_file: str
+    source_pages: tuple[int, ...]
+    content: str
+    row_start: int
+    row_end: int
+    total_rows: int
+    truncated: bool
+    next_row_start: int | None = None
+    issues: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
 class EvaluationCandidate:
     """评测阶段的轻量候选快照，不携带原始正文。"""
 
@@ -408,5 +430,6 @@ __all__ = [
     "RetrievalResult",
     "SourceReference",
     "StoredChunk",
+    "TableEvidence",
     "WarmupStatus",
 ]

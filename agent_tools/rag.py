@@ -9,6 +9,7 @@ from knowledge.services import RagService
 from agent_tools.contracts.results import tool_error as _err
 from agent_tools.contracts.results import tool_success as _ok
 from agent_tools.contracts.retry import with_retry
+from agent_tools.contracts.table_evidence import table_evidence_item
 
 
 TOOL_NAME = "query_internal_knowledge"
@@ -22,6 +23,9 @@ _DESCRIPTION = (
     "【输入】使用行业/市场 + 研究主题 + 时间范围等精炼关键词。\n"
     "【输出】data.results 返回正文、来源文档、页码和 chunk_id；"
     "has_relevant_content=False 时禁止根据知识库编造答案；任何结论都只能依据实际可见证据。"
+    "\n【读表】已有表格证据提示时，传table_chunk_id及table_block_id读取父表，"
+    "row_start/row_end采用0起始右开区间；可按next_row_start继续读取。"
+    "部分行不能用于全表计数、筛选或排名，未知期间/单位不得猜测。"
 )
 
 
@@ -46,10 +50,14 @@ def create_rag_tool(
         retry_on=(ConnectionError, OSError),
         retry_timeouts=False,
     )
-    async def query_internal_knowledge(query: str) -> dict:
+    async def query_internal_knowledge(
+        query: str = "", table_chunk_id: str | None = None,
+        table_block_id: str | None = None, row_start: int = 0,
+        row_end: int | None = None,
+    ) -> dict:
         """调用已注入的 RagService，并转换为 Tool 返回结构。"""
         q = (query or "").strip()
-        if not q:
+        if not q and table_chunk_id is None:
             return _err(
                 tool_name=TOOL_NAME,
                 query=q,
@@ -58,6 +66,18 @@ def create_rag_tool(
             )
 
         try:
+            if table_chunk_id is not None:
+                items = await retrieval_service.read_table_evidence(
+                    table_chunk_id, table_block_id=table_block_id,
+                    row_start=row_start, row_end=row_end, max_chars=2000,
+                )
+                return _ok(
+                    tool_name=TOOL_NAME, query=q,
+                    data={"results": [{**table_evidence_item(i), "role": "anchor"} for i in items],
+                          "has_relevant_content": bool(items)},
+                    meta={"result_kind": "knowledge_retrieval", "stage": "table_read",
+                          "has_relevant_content": bool(items), "retrieved_count": len(items)},
+                )
             result = await retrieval_service.search(q, top_k=3)
             return _to_tool_payload(result)
         except KnowledgeValidationError as exc:

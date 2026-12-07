@@ -10,10 +10,16 @@ from knowledge.contracts import (
     RagHealthStatus,
     RetrievalResult,
     StoredChunk,
+    TableEvidence,
 )
 
 
 class RagService(Protocol):
+    async def read_table_evidence(
+        self, anchor_chunk_id: str, *, table_block_id: str | None = None,
+        row_start: int = 0, row_end: int | None = None, max_chars: int = 4000,
+    ) -> tuple[TableEvidence, ...]: ...
+
     async def get_chunks_by_ids(self, chunk_ids: list[str] | tuple[str, ...]) -> tuple[StoredChunk, ...]: ...
 
     async def search(

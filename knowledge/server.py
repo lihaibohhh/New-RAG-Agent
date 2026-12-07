@@ -20,6 +20,8 @@ from knowledge.transport import (
     IngestionRequest,
     InvalidateRequest,
     SearchRequest,
+    TableEvidenceRequest,
+    table_evidence_to_payload,
     WarmupRequest,
     evaluation_result_to_payload,
     health_status_to_payload,
@@ -268,6 +270,13 @@ def create_app(
             limit=limit,
             has_more=len(items) == limit,
         )
+
+    @app.post("/api/v1/table-evidence", dependencies=protected, tags=["retrieval"])
+    async def table_evidence(body: TableEvidenceRequest, request: Request) -> dict[str, Any]:
+        values = body.model_dump()
+        anchor = values.pop("anchor_chunk_id")
+        items = await rag_service(request).read_table_evidence(anchor, **values)
+        return table_evidence_to_payload(items)
 
     @app.post(
         "/api/v1/ingestions",

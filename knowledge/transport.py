@@ -14,6 +14,7 @@ from knowledge.contracts import (
     RetrievedChunk,
     RetrievalResult,
     StoredChunk,
+    TableEvidence,
     WarmupStatus,
 )
 
@@ -136,6 +137,45 @@ class ChunkPageResponse(_TransportModel):
     limit: int = 0
     has_more: bool = False
     missing_chunk_ids: list[str] = Field(default_factory=list)
+
+
+class TableEvidenceRequest(_TransportModel):
+    anchor_chunk_id: str = Field(min_length=1, max_length=1024)
+    table_block_id: str | None = Field(default=None, min_length=1, max_length=2048)
+    row_start: int = Field(default=0, ge=0)
+    row_end: int | None = Field(default=None, gt=0)
+    max_chars: int = Field(default=4000, ge=512, le=16000)
+
+
+class TableEvidencePayload(_TransportModel):
+    evidence_id: str
+    anchor_chunk_id: str
+    document_id: str
+    table_block_id: str
+    source_file: str
+    source_pages: list[int] = Field(default_factory=list)
+    content: str
+    row_start: int
+    row_end: int
+    total_rows: int
+    truncated: bool
+    next_row_start: int | None = None
+    issues: list[str] = Field(default_factory=list)
+
+
+class TableEvidenceResponse(_TransportModel):
+    items: list[TableEvidencePayload] = Field(default_factory=list)
+
+
+def table_evidence_to_payload(items: tuple[TableEvidence, ...]) -> dict[str, Any]:
+    return TableEvidenceResponse(items=[TableEvidencePayload(**i.to_dict()) for i in items]).model_dump(mode="json")
+
+
+def table_evidence_from_payload(payload: Mapping[str, Any]) -> tuple[TableEvidence, ...]:
+    schema = _validate(TableEvidenceResponse, payload)
+    return tuple(TableEvidence(**{
+        **item.model_dump(), "source_pages": tuple(item.source_pages), "issues": tuple(item.issues),
+    }) for item in schema.items)
 
 
 class IngestionResponse(_TransportModel):
@@ -445,6 +485,10 @@ __all__ = [
     "RetrievalResponse",
     "SearchRequest",
     "StoredChunkPayload",
+    "TableEvidenceRequest",
+    "TableEvidenceResponse",
+    "table_evidence_from_payload",
+    "table_evidence_to_payload",
     "TransportPayloadError",
     "WarmupRequest",
     "WarmupResponse",

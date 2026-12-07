@@ -112,8 +112,6 @@ class DoclingSettings(_FrozenSettings):
         default="BAAI/bge-small-zh-v1.5",
         min_length=1,
     )
-    chunking_merge_peers: bool = True
-    preserve_tables: bool = True
     image_bytes_per_page: int = Field(default=307_200, gt=0)
     min_text_chars_per_page: int = Field(default=100, ge=0)
     min_image_area_ratio: float = Field(default=0.15, ge=0.0, le=1.0)
@@ -139,6 +137,10 @@ class IngestionSettings(_FrozenSettings):
     docling: DoclingSettings = Field(default_factory=DoclingSettings)
     hash_record_path: str = Field(
         default="./chroma_db/file_hashes.json",
+        min_length=1,
+    )
+    evidence_store_path: str = Field(
+        default="./data/knowledge/evidence",
         min_length=1,
     )
 
@@ -323,16 +325,6 @@ class KnowledgeSettings(_FrozenSettings):
                         "DOCLING_CHUNKING_TOKENIZER",
                         embedding_model,
                     ),
-                    chunking_merge_peers=_env(
-                        source,
-                        "DOCLING_CHUNKING_MERGE_PEERS",
-                        True,
-                    ),
-                    preserve_tables=_env(
-                        source,
-                        "DOCLING_PRESERVE_TABLES",
-                        True,
-                    ),
                     image_bytes_per_page=_env(
                         source,
                         "DOCLING_AUTO_IMAGE_BYTES_PER_PAGE",
@@ -385,6 +377,11 @@ class KnowledgeSettings(_FrozenSettings):
                     source,
                     "HASH_RECORD_PATH",
                     "./chroma_db/file_hashes.json",
+                ),
+                evidence_store_path=_env_path(
+                    source,
+                    "INGESTION_EVIDENCE_STORE_PATH",
+                    "./data/knowledge/evidence",
                 ),
             ),
             service=KnowledgeServiceSettings(

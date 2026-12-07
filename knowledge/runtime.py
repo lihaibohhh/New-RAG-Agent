@@ -112,6 +112,7 @@ class KnowledgeServices:
             embedding_provider=self._resources.get_embedding_model,
             chunk_store_provider=self._resources.get_chunk_store,
             knowledge_write_lock=self._resources.write_lock,
+            evidence_store_path=config.ingestion.evidence_store_path,
         )
         self.rag: RagService = self._local_rag
         self.ingestion: IngestionService = LocalIngestionService(
