@@ -7,7 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 # 默认使用官方 PyPI；国内环境可在构建时通过 --build-arg 覆盖。
 ARG PIP_INDEX_URL=https://pypi.org/simple
-ARG PYTORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
+ARG PYTORCH_INDEX_URL=https://download.pytorch.org/whl/cu130
 ARG PYTORCH_VERSION=2.12.0
 
 WORKDIR /app

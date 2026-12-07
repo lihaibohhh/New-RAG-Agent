@@ -32,6 +32,9 @@ services:
   # ==========================================
   knowledge-service:
     build: .
+    image: new-react-agent-app:cuda
+    pull_policy: never
+    gpus: all
     container_name: knowledge-service
     command:
       - python
@@ -62,7 +65,9 @@ services:
       - HASH_RECORD_PATH=/app/chroma_db/file_hashes.json
       - CHUNK_STORE_PATH=/app/data/knowledge/chunks.sqlite3
       - RAG_RUNTIME_MODE=local
-      - RAG_DEVICE=cpu
+      - RAG_DEVICE=cuda
+      - RAG_RERANKER_BATCH_SIZE=8
+      - RAG_RERANKER_CONCURRENCY=1
       - PYTHONPATH=/app
       - HF_ENDPOINT=${HF_ENDPOINT:-https://huggingface.co}
       - HF_HOME=/app/data/model_cache/huggingface
@@ -77,7 +82,7 @@ services:
       - KNOWLEDGE_SERVICE_EVALUATION_API_ENABLED=${KNOWLEDGE_SERVICE_EVALUATION_API_ENABLED:-false}
       - DOCLING_BASE_URL=http://docling:5001
       - DOCLING_STRICT_MODE=${DOCLING_STRICT_MODE:-true}
-      - DOCLING_MAX_PAGES_PER_TASK=${DOCLING_MAX_PAGES_PER_TASK:-3}
+      - DOCLING_MAX_PAGES_PER_TASK=${DOCLING_MAX_PAGES_PER_TASK:-6}
       - DOCLING_SEGMENT_RETRIES=${DOCLING_SEGMENT_RETRIES:-1}
       - RAG_INGESTION_WORKERS=${RAG_INGESTION_WORKERS:-1}
       - RAG_INGESTION_BATCH_SIZE=${RAG_INGESTION_BATCH_SIZE:-1000}
@@ -103,6 +108,8 @@ services:
   # ==========================================
   agent-app:
     build: .
+    image: new-react-agent-app:cuda
+    pull_policy: never
     container_name: react-agent
     ports:
       - "127.0.0.1:8501:8501"
@@ -138,7 +145,8 @@ services:
     restart: unless-stopped
 
   agent-api:
-    image: src-agent-app:latest
+    build: .
+    image: new-react-agent-app:cuda
     pull_policy: never
 
     command:
@@ -245,13 +253,14 @@ services:
   # 仅在显式启用 ingestion profile 时启动，不参与日常在线查询。
   # ==========================================
   docling:
-    image: ghcr.io/docling-project/docling-serve-cpu:v1.30.0@sha256:061d35c03611bc15b73d024c8e8387bcf0624279f8b57c16c1567326f214ba56
+    image: ghcr.io/docling-project/docling-serve-cu128:v1.30.0
+    gpus: all
     profiles:
       - ingestion
     ports:
       - "127.0.0.1:5001:5001"
     environment:
-      DOCLING_DEVICE: cpu
+      DOCLING_DEVICE: cuda
       HF_ENDPOINT: ${HF_ENDPOINT:-https://huggingface.co}
       HF_HOME: /app/data/model_cache/huggingface
 
@@ -261,12 +270,12 @@ services:
       DOCLING_SERVE_ENG_LOC_NUM_WORKERS: "1"
       # 只缓存一个模型转换器，并缩小页批次，降低连续处理研报时的内存峰值。
       DOCLING_SERVE_OPTIONS_CACHE_SIZE: "1"
-      DOCLING_PERF_PAGE_BATCH_SIZE: "1"
-      DOCLING_PERF_ELEMENTS_BATCH_SIZE: "4"
+      DOCLING_PERF_PAGE_BATCH_SIZE: "8"
+      DOCLING_PERF_ELEMENTS_BATCH_SIZE: "16"
       # 图片型研报容易在 OCR/版面/表格阶段出现瞬时峰值；三阶段均按单页推理。
-      DOCLING_SERVE_OCR_BATCH_SIZE: "1"
-      DOCLING_SERVE_LAYOUT_BATCH_SIZE: "1"
-      DOCLING_SERVE_TABLE_BATCH_SIZE: "1"
+      DOCLING_SERVE_OCR_BATCH_SIZE: "8"
+      DOCLING_SERVE_LAYOUT_BATCH_SIZE: "8"
+      DOCLING_SERVE_TABLE_BATCH_SIZE: "8"
 
       # 同步请求最多等待 10 分钟；单文档最多运行 1 小时。
       DOCLING_SERVE_MAX_SYNC_WAIT: "600"
@@ -277,16 +286,16 @@ services:
       DOCLING_SERVE_MAX_FILE_SIZE: "524288000"
 
       # 控制 CPU 并行度，并在服务启动时加载默认模型。
-      DOCLING_NUM_THREADS: "2"
-      OMP_NUM_THREADS: "2"
+      DOCLING_NUM_THREADS: "8"
+      OMP_NUM_THREADS: "8"
       DOCLING_SERVE_LOAD_MODELS_AT_BOOT: "true"
 
     volumes:
       # 持久化 HybridChunker Tokenizer，与 Knowledge Service 共用模型缓存。
       - ./data/model_cache:/app/data/model_cache
 
-    cpus: "4.0"
-    mem_limit: 6g
+    cpus: "8.0"
+    mem_limit: 8g
     restart: "on-failure:3"
     stop_grace_period: 2m
     healthcheck:
