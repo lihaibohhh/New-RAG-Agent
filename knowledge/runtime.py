@@ -111,7 +111,6 @@ class KnowledgeServices:
             device_provider=self._resources.get_device,
             embedding_provider=self._resources.get_embedding_model,
             chunk_store_provider=self._resources.get_chunk_store,
-            knowledge_write_lock=self._resources.write_lock,
             evidence_store_path=config.ingestion.evidence_store_path,
         )
         self.rag: RagService = self._local_rag
@@ -122,6 +121,7 @@ class KnowledgeServices:
             chunk_store_provider=self._resources.get_chunk_store,
             knowledge_write_lock=self._resources.write_lock,
             index_changed_provider=self._create_index_changed_handler,
+            source_root=str(config.service.ingestion_root),
         )
 
     def _create_index_changed_handler(self) -> Any:

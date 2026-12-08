@@ -197,8 +197,16 @@ Agent通过现有RAG工具的读表参数继续读取，显式调用仍计入原
 - Python 使用 `await rag_service.get_chunks_by_ids([...])`，空列表返回空元组。
 - 不传 `chunk_ids` 时继续使用原有来源和偏移分页语义。
 
-逻辑 Chunk 同时保存在 SQLite Chunk Store。Chroma/HNSW 是可重建的向量派生索引；
-BM25 可从 Chunk Store 重建，避免依赖向量库导出全文。
+SQLite Chunk Store 是正文及完整溯源元数据的唯一持久化来源。`chunk_terms`为FTS5 contentless索引，
+不再保存一份正文；`rowid`关联`chunks`。建库与查询共用`knowledge.foundation.lexical`的Jieba搜索分词、
+金融词典、全半角归一化；词项编码为ASCII十六进制，避免FTS默认分词再次拆开`3.6TB/s`等型号。
+FTS5使用OR匹配、BM25升序排名，先在子查询取Top-K再读取正文。默认FTS5评分与原内存算法不同。
+分词指纹与编码版本写入状态表，不一致时拒绝读取或写入，需重新建库。
+Chroma/HNSW仅保存Chunk ID、向量和来源/行业等必要过滤字段；原生query只取ID，
+随后从SQLite按召回顺序批量读取正文和完整元数据。丢失正文视为索引不一致，不返回空正文占位。
+BM25直接查询磁盘索引，不构建全量内存对象，不使用Redis序列化缓存；Redis语义查询缓存保留。
+Chunk查询使用短生命周期的SQLite只读连接，不初始化表结构、切换WAL模式或持有建库写锁。
+查询和预热只检查已生成的索引；缺少正式就绪状态时明确拒绝读取。
 
 RAG 结果尽量保留：
 
@@ -217,16 +225,29 @@ PDF / DOCX / TXT / Markdown / CSV / Excel
   → PDF：DocumentProcessor → RetrievalUnit（非PDF沿用Basic/Table Parser）
   → ParseResult / ParsedChunk
   → KnowledgeDocument
-  → Chunk Store + Chroma
+  → SQLite正文 + FTS5关键词索引（同一事务） / Chroma向量与ID
   → 发布索引变化事件
-  → RAG 缓存失效或重建
+  → RAG 查询缓存失效（FTS5已在建库事务中完成更新）
 ```
 
 普通文本型 PDF 使用本地解析；复杂、扫描、表格密集或多栏 PDF 可以路由到 Docling。
 建库提交后由顶层组合根连接事件，不让 Ingestion 反向依赖 RAG。
 
-旧库不会自动补邻居字段；增量建库按内容哈希跳过未变化 PDF。解析规则升级需要重新解析
-相应文档。全量迁移应先确认目标，使用独立的 Chroma、Chunk Store 与哈希记录路径重建并验收，
+建库状态由SQLite的`chunk_store_state`持久化：首次批次写入前登记`storage_schema=chunks-fts5-v1`、
+`ingestion_state=building`和本次语料根目录。Chroma与SQLite依次写入，每个文件的所有Chunk成功后
+才保存文件指纹；全部批次及清单提交成功才将`ingestion_state=ready`提交。
+失败保留已写数据并登记`incomplete`，进程被杀则保留`building`；两库不是跨库原子事务。
+重试时未完成文件重新按ID upsert，不提供从第N条Chunk继续的断点续写。最后清单已提交但状态未提交时，
+同目录重新扫描、核对所有待处理文件后可收尾本系统的构建；没有来源状态的库不会自动收尾。
+非严格模式的文件失败或空结果会报告`partial`并保持未就绪；正常准入的局部隔离文档仍算成功。
+未就绪时检索、Chunk查询、表格锚点回取和预热明确拒绝，HTTP返回503；liveness仍只反映进程存活。
+
+`ParsedDocument.source_pdf`为`SourcePdfRef`：语料根目录内的相对路径、SHA256、字节数及离线回退根目录。
+Local和Docling都引用原始语料，不复制PDF；服务组合根注入配置目录，回查时校验目录边界、大小及哈希。
+证据目录保存文档JSON、原生JSON、图表裁剪、质量审计；表格回取直接读取已保存的单元格，无需重新打开PDF。
+
+增量建库按内容哈希跳过未变化 PDF。解析或分词规则升级需要重新解析
+相应文档。完整建库应先确认目标，使用配套的 Chroma、Chunk Store 与哈希记录路径建立并验收，
 不要混写新旧分块。旧 Checkpoint 缺失的 `source_pages` 也不会仅凭 Chunk ID 自动修复。
 
 ## API 与 MCP
@@ -246,7 +267,7 @@ MCP 使用 stdio 协议。默认只暴露信息查询与 RAG 能力，诊断和�
 ## 持久化与共享资源
 
 - Agent Checkpoint：PostgreSQL、SQLite 或 Memory。
-- Redis：语义缓存、BM25 缓存、限流和预算，不保存 Agent 对话。
+- Redis：语义缓存、限流和预算，不保存 Agent 对话或BM25索引。
 - Chunk Store：RAG 逻辑语料快照。
 - Chroma：可重建的向量索引。
 - PostgreSQL/SQLite Checkpointer：用户会话状态。

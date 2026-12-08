@@ -52,7 +52,7 @@ def sample(tmp_path):
         TextBlock(info("intro"), "Business overview " * 20),
         TableBlock(info("table"), 2, 3, cells),
         TextBlock(info("second", 2), "Second page text " * 20),
-    ), page_count=2, source_asset=store.save_asset(path.read_bytes(), media_type="application/pdf"),
+    ), page_count=2, source_pdf=store.reference_source_pdf(path),
         raw_parse_asset=store.save_asset(b'{}', media_type="application/json"))
     return path, store, good
 
@@ -93,13 +93,25 @@ def test_native_page_text_detects_lost_first_and_last_fields_even_with_good_head
     assert missing.details["missing_chars"] >= 8
 
 
-@pytest.mark.parametrize("field,code", [("source_asset", "source_pdf_unavailable"),
+@pytest.mark.parametrize("field,code", [("source_pdf", "source_pdf_unavailable"),
                                         ("raw_parse_asset", "raw_parse_asset_unavailable")])
 def test_missing_source_evidence_cannot_pass(sample, field, code):
     _, store, good = sample
     report = assess_document_quality(replace(good, **{field: None}), store)
     assert not report.accepted
     assert any(f.code == code and f.severity == "error" for f in report.findings)
+
+
+@pytest.mark.parametrize("change", ["missing", "same_size"])
+def test_source_changed_after_parse_is_rejected_by_quality_gate(sample, change):
+    path, store, good = sample
+    if change == "missing":
+        path.unlink()
+    else:
+        path.write_bytes(b"X" * path.stat().st_size)
+    report = assess_document_quality(good, store)
+    assert not report.accepted
+    assert any(f.code == "source_pdf_unavailable" for f in report.findings)
 
 
 def test_wide_table_and_empty_cells_alone_do_not_fail(sample):
@@ -199,7 +211,7 @@ async def test_local_precheck_stops_before_later_pages_and_preserves_full_source
     assert not any(r.page == 2 for b in early.blocks for r in b.info.regions)
     assert early.page_count == 2
     assert early.warnings[0].startswith("local_precheck_aborted:")
-    assert store.load_asset(early.source_asset) == path.read_bytes()
+    assert store.resolve_source_pdf(early.source_pdf).read_bytes() == path.read_bytes()
     assert not assess_document_quality(early, store).accepted
 
 
@@ -301,6 +313,7 @@ async def test_degraded_table_is_readable_with_notice_but_not_automatically_supp
     }, document_id="stale_text"))
     corpus = SQLiteChunkStoreAdapter(database_path=str(store.root.parent / "chunks.sqlite3"))
     corpus.write(documents, batch_label="test", global_offset=0)
+    corpus.finish_ingestion(success=True)
     reader = TableEvidenceReader(corpus=corpus, root=store.root)
     (evidence,) = await reader.read("stale_text")
     assert not evidence.truncated and "关系未确认" in evidence.content
@@ -327,6 +340,7 @@ async def test_quarantined_table_cannot_be_read_through_old_body_or_table_refere
         ("old_text", "text", "adjacent_table_block_ids_json"), ("old_table", "table", "block_ids_json"),
     )]
     corpus.write(records, batch_label="test", global_offset=0)
+    corpus.finish_ingestion(success=True)
     reader = TableEvidenceReader(corpus=corpus, root=store.root)
     assert await reader.read("old_text", table_block_id="table") == ()
     assert await reader.read("old_table") == ()

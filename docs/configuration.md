@@ -135,6 +135,9 @@ L0 也已经受固定记忆上限约束：默认每轮最多 3 条 RAG 摘录、
 
 Redis 只承担缓存、限流和预算：
 
+BM25固定使用`CHUNK_STORE_PATH`内的FTS5索引，无内存后端切换或Redis索引缓存配置。
+运行环境的SQLite需支持FTS5；建库创建索引，查询和预热不会全量读取正文或补建索引。
+
 ```env
 REDIS_URL=redis://127.0.0.1:6379/0
 REDIS_MAX_CONNECTIONS=20
@@ -199,6 +202,9 @@ TRANSFORMERS_OFFLINE=true
 只在统一`DocumentProcessor`中控制两种PDF解析器产物的检索表示，默认448 Token，包含特殊Token。
 Tokenizer默认与`EMBEDDING_MODEL`对齐；显式设置时需保持一致，其他文件格式不受影响。
 原始父表完整保存，索引生成表级入口及限长行组，不再使用上游Chunk接口或重新合并长Chunk。
+`KNOWLEDGE_SERVICE_INGESTION_ROOT`也是源PDF引用根目录。`ParsedDocument.source_pdf`保存相对路径、
+SHA256、字节数和离线回退根目录；服务运行时优先使用配置根目录。`INGESTION_EVIDENCE_STORE_PATH`
+只保存结构化文档、原生JSON、图片及质量审计，不复制源PDF。移动语料时保持相对路径并修改根目录配置。
 旧`DOCLING_CHUNKING_MERGE_PEERS`、`DOCLING_PRESERVE_TABLES`已移除，应从本地部署配置中移除。
 `DOCLING_STRICT_MODE`仅控制服务就绪预检，不能放宽质量准入或允许失败Local回填。
 这些参数只影响之后的解析任务，已有文档需要重新入库才会生效。完整阈值以

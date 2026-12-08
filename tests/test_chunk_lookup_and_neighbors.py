@@ -108,6 +108,7 @@ async def test_lookup_reuses_authenticated_paging_route_and_client(tmp_path):
         batch_label="test",
         global_offset=0,
     )
+    store.finish_ingestion(success=True)
     services = FakeServices()
 
     async def lookup(ids):

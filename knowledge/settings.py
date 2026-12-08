@@ -71,8 +71,6 @@ class RedisSettings(_FrozenSettings):
     semantic_cache_ttl: int = Field(default=3_600, gt=0)
     semantic_cache_threshold: float = Field(default=0.95, ge=0.0, le=1.0)
     semantic_cache_min_score: float = Field(default=0.5, ge=0.0, le=1.0)
-    bm25_index_ttl: int = Field(default=86_400, gt=0)
-    bm25_hmac_secret: str = ""
 
 
 class RerankerSettings(_FrozenSettings):
@@ -276,8 +274,6 @@ class KnowledgeSettings(_FrozenSettings):
                         0.95,
                     ),
                     semantic_cache_min_score=_env(source, "CACHE_MIN_SCORE", 0.5),
-                    bm25_index_ttl=_env(source, "BM25_INDEX_TTL", 86_400),
-                    bm25_hmac_secret=_env(source, "BM25_HMAC_SECRET", ""),
                 ),
                 reranker=RerankerSettings(
                     model=_env(

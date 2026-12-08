@@ -39,6 +39,7 @@ class LocalIngestionService(IngestionPipeline):
         chunk_store_provider: Callable[[], Any],
         knowledge_write_lock: threading.RLock,
         index_changed_provider: Callable[[], Any],
+        source_root: str | None = None,
     ) -> None:
         docling_config = config.docling
         preflight_client = DoclingServiceAdapter(
@@ -63,13 +64,15 @@ class LocalIngestionService(IngestionPipeline):
                 enabled=docling_config.enabled,
                 strict_mode=docling_config.strict_mode,
             ),
-            document_parser=self._build_document_parser(config),
+            document_parser=self._build_document_parser(config, source_root=source_root),
             index_changed=index_changed_provider(),
             config=config.batch,
         )
 
     @staticmethod
-    def _build_document_parser(config: IngestionSettings) -> DocumentParsingService:
+    def _build_document_parser(
+        config: IngestionSettings, *, source_root: str | None = None,
+    ) -> DocumentParsingService:
         docling_config = config.docling
         pdf_parser = PdfParserRouter(
             local_parser=LocalPdfParserAdapter(),
@@ -99,7 +102,7 @@ class LocalIngestionService(IngestionPipeline):
         return DocumentParsingService(
             pdf_parser=pdf_parser,
             other_parser=OtherDocumentParserAdapter(),
-            document_store=JsonDocumentStore(config.evidence_store_path),
+            document_store=JsonDocumentStore(config.evidence_store_path, source_root=source_root),
             processor=DocumentProcessor(
                 count_tokens=TokenizerTokenCounter(
                     docling_config.chunking_tokenizer,

@@ -62,11 +62,21 @@ curl.exe http://127.0.0.1:8001/api/v1/health/ready
 `live` 只确认 HTTP 进程存活；`ready` 会检查真实知识库资源，因此能够发现 Chroma、
 Chunk Store 或预热失败。
 
-Knowledge 的 readiness 当前可能以 HTTP 200 返回 `ready=false`，需要读取 JSON 字段；
+Knowledge 的 readiness 在未就绪或资源检查失败时返回 HTTP 503，成功时返回200；
 Compose 对 Knowledge 的健康检查使用 liveness，容器显示 healthy 不代表已具备检索能力。
 Agent API 的 readiness 单独检查应用及 Checkpointer，不应与 Knowledge readiness 混为一谈。
 
-首次启动可能从现有 Chroma 生成 `data/knowledge/chunks.sqlite3` 并预热检索组件。
+首次使用需通过正式建库生成SQLite正文与FTS5索引、Chroma向量索引；不提供库迁移或兼容模式。
+SQLite运行库需启用FTS5（使用标准contentless表，不要求新版contentless-delete功能）。
+启动、预热和读取接口仅使用已建立的索引，不扫描全文或补建索引。
+`building`、`incomplete`或未初始化的Chunk库会使查询返回503。中途失败后使用同一个语料目录重试；
+已全部写入并记录哈希的文件跳过，未完成文件重新解析并按稳定Chunk ID更新。
+若数据及清单已完成而最终状态未提交，再次建库核对同目录文件指纹后会补完状态并失效缓存。
+代码部署不会修改现存数据，完整建库由操作者指定准确目标后执行。
+
+源PDF直接引用语料挂载内的文件，`KNOWLEDGE_SERVICE_INGESTION_ROOT`同时作为源文件解析根目录。
+`evidence`不再保存源PDF副本；语料挂载必须持续可读。迁移需连同源语料、证据、两库及哈希清单一起复制，
+并在目标机器配置新的根目录、保持内部相对路径。回查PDF时大小或SHA256不符会报错，需重新解析相应文件。
 预热状态可通过受鉴权保护的接口查看：
 
 ```powershell
@@ -100,7 +110,7 @@ Agent 在容器中而 PostgreSQL 位于 Windows 宿主机时，使用：
 POSTGRES_DOCKER_DB_URL=postgresql://user:password@host.docker.internal:5432/finance_agent
 ```
 
-Redis 不保存 Agent 会话，也不承担向量检索。它用于语义缓存、BM25 缓存、API 限流
+Redis 不保存 Agent 会话，也不承担向量检索。它用于语义缓存、API 限流
 和每日 Token 预算。不要把 Redis 端口直接暴露到公网。
 Compose 默认关闭 Redis 的 RDB/AOF 持久化；容器重启后不应依赖缓存仍然存在。
 仅设置 PostgreSQL 连接串不会自动切换后端，需同时设置 `CHECKPOINT_BACKEND=postgres`。
@@ -260,7 +270,7 @@ docker stats --no-stream
 ## 公网部署检查
 
 - 使用 HTTPS 和反向代理。
-- 设置随机长 API Key、Knowledge Service Key 和 BM25 HMAC Secret。
+- 设置随机长 API Key 和 Knowledge Service Key。
 - 不公开 Redis、PostgreSQL、Chroma 或 Docling 端口。
 - 限制 Knowledge Service 建库根目录。
 - 监控 readiness、请求失败率、TTFT、Token 和成本。

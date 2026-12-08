@@ -7,7 +7,8 @@ import os
 from pathlib import Path
 from typing import Any
 
-from knowledge.contracts import ChunkMetadata, StoredChunk
+from knowledge.contracts import KnowledgeNotReadyError
+from knowledge.foundation.vector_index import COLLECTION_NAME, VECTOR_FORMAT, VECTOR_FORMAT_KEY
 
 
 def validate_chroma_directory(chroma_dir: str) -> Path:
@@ -30,7 +31,7 @@ class ChromaKnowledgeBaseAdapter:
         self,
         *,
         chroma_dir: str,
-        collection_name: str = "langchain",
+        collection_name: str = COLLECTION_NAME,
     ) -> None:
         if not chroma_dir:
             raise ValueError("chroma_dir 不能为空")
@@ -42,10 +43,16 @@ class ChromaKnowledgeBaseAdapter:
 
     def _collection(self) -> Any:
         import chromadb
+        from chromadb.config import Settings
 
         chroma_dir = validate_chroma_directory(self._resolved_dir())
-        client = chromadb.PersistentClient(path=str(chroma_dir))
-        return client.get_collection(self._collection_name)
+        client = chromadb.PersistentClient(
+            path=str(chroma_dir), settings=Settings(anonymized_telemetry=False),
+        )
+        collection = client.get_collection(self._collection_name, embedding_function=None)
+        if (collection.metadata or {}).get(VECTOR_FORMAT_KEY) != VECTOR_FORMAT:
+            raise KnowledgeNotReadyError("向量索引格式不匹配，请重新建库")
+        return collection
 
     async def inspect(self) -> dict[str, Any]:
         collection = await asyncio.to_thread(self._collection)
@@ -58,45 +65,5 @@ class ChromaKnowledgeBaseAdapter:
             "embedding_loaded": False,
             "note": "轻量健康检查；未加载嵌入模型或精排器",
         }
-
-    async def list_chunks(
-        self,
-        *,
-        source_file: str | None = None,
-        offset: int = 0,
-        limit: int | None = None,
-    ) -> list[StoredChunk]:
-        collection = await asyncio.to_thread(self._collection)
-        kwargs: dict[str, Any] = {
-            "include": ["documents", "metadatas"],
-        }
-        if source_file:
-            kwargs["where"] = {"source": source_file}
-        if offset:
-            kwargs["offset"] = max(0, int(offset))
-        if limit is not None:
-            kwargs["limit"] = max(1, int(limit))
-        result = await asyncio.to_thread(collection.get, **kwargs)
-
-        ids = list(result.get("ids") or [])
-        documents = list(result.get("documents") or [])
-        metadatas = list(result.get("metadatas") or [])
-        chunks: list[StoredChunk] = []
-        for index, content in enumerate(documents):
-            metadata = ChunkMetadata.from_mapping(
-                metadatas[index] if index < len(metadatas) else None
-            )
-            chunk_id = str(
-                ids[index] if index < len(ids) else metadata.chunk_id or index
-            )
-            chunks.append(
-                StoredChunk(
-                    chunk_id=chunk_id,
-                    content=str(content or ""),
-                    metadata=metadata,
-                )
-            )
-        return chunks
-
 
 __all__ = ["ChromaKnowledgeBaseAdapter", "validate_chroma_directory"]

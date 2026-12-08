@@ -11,7 +11,7 @@ from typing import Any, Callable
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 
-from knowledge.contracts import KnowledgeValidationError, normalize_chunk_ids
+from knowledge.contracts import KnowledgeNotReadyError, KnowledgeValidationError, normalize_chunk_ids
 from knowledge.runtime import KnowledgeServices, create_knowledge_services
 from knowledge.services import IngestionService, RagService
 from knowledge.settings import KnowledgeServiceSettings, KnowledgeSettings
@@ -139,23 +139,33 @@ def create_app(
     async def live() -> dict[str, str]:
         return {"status": "ok"}
 
+    @app.exception_handler(KnowledgeNotReadyError)
+    async def not_ready(_request: Request, exc: KnowledgeNotReadyError) -> Any:
+        from fastapi.responses import JSONResponse
+
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
+
     @app.get("/api/v1/health/ready", tags=["system"])
     async def ready(request: Request) -> dict[str, Any]:
         try:
             health = await rag_service(request).health()
         except Exception as exc:
             logger.exception("[KnowledgeService] readiness 检查失败")
-            return {
+            from fastapi.responses import JSONResponse
+
+            return JSONResponse(status_code=503, content={
                 "ready": False,
                 "state": "knowledge_base_error",
                 "error_type": type(exc).__name__,
-            }
+            })
         knowledge = dict(health.details.get("knowledge_base") or {})
-        return {
+        from fastapi.responses import JSONResponse
+
+        return JSONResponse(status_code=200 if health.ready else 503, content={
             "ready": health.ready,
             "state": health.state,
             "chunk_count": knowledge.get("chunk_count"),
-        }
+        })
 
     @app.post(
         "/api/v1/retrieval/search",

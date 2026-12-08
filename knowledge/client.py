@@ -10,6 +10,7 @@ from pydantic import BaseModel, ValidationError
 from knowledge.contracts import (
     EvaluationRetrievalResult,
     IngestionReport,
+    KnowledgeNotReadyError,
     KnowledgeValidationError,
     RagHealthStatus,
     RetrievalResult,
@@ -107,6 +108,8 @@ class _KnowledgeHttpTransport:
             )
             if response.status_code in {400, 422}:
                 raise KnowledgeValidationError(message)
+            if response.status_code == 503:
+                raise KnowledgeNotReadyError(message)
             raise RuntimeError(message)
         payload = response.json()
         if not isinstance(payload, dict):
@@ -134,6 +137,8 @@ class _KnowledgeHttpTransport:
             )
             if response.status_code in {400, 422}:
                 raise KnowledgeValidationError(message)
+            if response.status_code == 503:
+                raise KnowledgeNotReadyError(message)
             raise RuntimeError(message)
         payload = response.json()
         if not isinstance(payload, dict):

@@ -90,7 +90,7 @@ PDF库坐标不一致时保留原始矩阵与未知位置标记，禁止凭错�
 
 `DoclingServiceAdapter.parse_document`使用`/v1/convert/file/async`请求JSON，复用分页、轮询和重试机制；不请求上游Chunk。
 原生texts/tables/pictures映射为三类Block，图题、脚注和父标题只沿显式引用关联；图片内有明确归属的文字收进ocr_spans。
-分段引用以segment命名空间隔离，页码映射回原PDF；源PDF字节、原生分段响应和图片预览均保存到注入的Store。
+分段引用以segment命名空间隔离，页码映射回原PDF；源PDF保留路径与指纹引用，原生分段响应和图片预览保存到注入的Store。
 转换只启用常规布局、表格及按请求选择的OCR，显式关闭图片描述和图表数据抽取，不调用远程VLM。
 
 ```python
@@ -117,7 +117,10 @@ parse_result = to_parse_result(result)
 新单元通过Block级关系恢复正文邻接，图片、表格、目录、章节和不可靠边界阻断正文连接；不再依靠旧Chunk序列猜测。
 
 证据目录由`IngestionSettings.evidence_store_path`及`INGESTION_EVIDENCE_STORE_PATH`控制，默认`./data/knowledge/evidence`。
-Docker固定为`/app/data/knowledge/evidence`，复用已有`./data/knowledge`持久化挂载。资产按哈希共享，新增保存原PDF与原生JSON会增加磁盘占用，需与Chunk库和索引一并备份。
+Docker固定为`/app/data/knowledge/evidence`，复用已有`./data/knowledge`持久化挂载。原生JSON和图表资产按哈希共享；源PDF不复制到此目录。
+`ParsedDocument.source_pdf`保存`SourcePdfRef(relative_path, sha256, size_bytes, root_path)`，由`JsonDocumentStore.reference_source_pdf()`创建。
+服务注入`KNOWLEDGE_SERVICE_INGESTION_ROOT`作为根目录，`resolve_source_pdf()`在该根目录内定位并核对大小和SHA256；离线调用可使用记录的根目录。
+移动语料需保留相对路径并配置新根目录；源文件缺失、修改或越界会使需要原PDF的校验失败。备份需同时包含源语料、证据、Chunk库、向量库和哈希清单。
 此阶段未提供自动清理或跨存储事务；写索引失败可能留下可重试的证据文件。
 
 采用统一重建，不增加新旧数据自动兼容分支。现有增量清单仍按文件内容哈希跳过未变文件，
@@ -143,7 +146,7 @@ Docling在原生JSON适配时使用同一原页文字规则，确认页面的块
 不推断无标题续页，不用上一页目录属性自动扩散。Docling原生`document_index`标签可标记自身块及显式子块，但不会仅凭标签排除同页其他正文。
 
 确认目录后，统一处理层生成0条检索单元，不走表格整表/行组入口，不作为图表标题或正文关联内容暴露；邻接关系仍由原始Block序列保留目录边界。
-原PDF和原生快照照常保存；Docling的原生表格可以继续以`TableBlock(role="toc")`保存证据，但不再作为事实表参与质量检查、分块、召回或表格回取。
+原PDF引用和原生快照照常保存；Docling的原生表格可以继续以`TableBlock(role="toc")`保存证据，但不再作为事实表参与质量检查、分块、召回或表格回取。
 全篇仅目录/家具、且块区域覆盖全部原页时，仍需原始资产与结构检查通过，才返回`skip_reason="navigation_only"`，审计为`status="skipped"`。
 建库Worker将其作为主动跳过处理，保存内容哈希、不写索引；同一文件下次扫描不再重复解析。普通空结果和解析失败不更新成功哈希。
 写入器改为首次实际写入时惰性初始化，因此纯目录批次不加载Embedding、不创建索引；现有建库前置服务就绪检查仍保留。
@@ -187,7 +190,7 @@ Docling在原生JSON适配时使用同一原页文字规则，确认页面的块
 - Local质量未通过或解析异常时，启用的Docling最多接管一次；传递原始完整PDF路径，由Docling自行分段，不混入Local的块。
 - Docling关闭时需要接管的Local候选不能绕过检查；Docling整体失败或文档级不合格时整篇隔离，strict_mode=false不允许回填失败Local。Docling局部缺陷按上表处理。
 - local模式/显式Local表示初始选择，不绕过准入；启用Docling时仍可接管。Docling初始失败不再反向回退Local。
-- 原始结构校验、必需的原PDF/原生快照资产、来源区域、源PDF页数、原生解析错误，以及事实表的结构/表头/数据列覆盖，共用于两种解析器；缺失原始资产不允许通过。
+- 原始结构校验、必需的原PDF引用及原生快照资产、来源区域、源PDF页数、原生解析错误，以及事实表的结构/表头/数据列覆盖，共用于两种解析器；源PDF或原生资产不可用时不允许通过。
 - 表头未知是保守的“字段关系未确认”，最终可带提示入库；合法无头续表也不自动继承上一页表头。Local仍可据此请求Docling重试。
 - 原页文字可用且坐标可靠时，归一化表格区域的文字与单元格内容，做字符多重集覆盖核对；缺失至少8个字母/数字且超过2%时隔离该表，Local据此接管重试，较小差异仅告警。宽表、空格和空单元格本身不构成错误。
 - 此覆盖检查能发现已知的主体/末列遗漏，但不能发现所有错列、数字替换、阅读顺序或OCR问题；扫描页/未知位置只能标记覆盖未核验，不伪造完整性结论。
@@ -282,7 +285,7 @@ Ruff与23份Python文件的内存语法编译/Python3.10语法检查通过。Win
 真实编排证据：`C:\Users\24842\AppData\Local\Temp\pdf_structured_ingestion_qfsehgv4`下的`local/report.json`及`docling/report.json`。
 使用缓存BGE Tokenizer和正式`_build_document_parser → _parse_one → _run_pipeline`，仅把向量写入接收器替换为隔离SQLite。
 Local重新解析9个冻结页包（13页），写100单元，最大448 Token；独立Docling真实转换3个页包（4页），写37单元，最大445 Token。
-写入前检查文档、Block/上下文引用及全部资产可读，原PDF字节一致，保存后的单元ID/内容与重新处理结果一致。
+写入前检查文档、Block/上下文引用及全部资产可读，原PDF引用的大小和哈希一致，保存后的单元ID/内容与重新处理结果一致。
 页码按输入页包的物理页编号；报告单独记录原研报page_map，不把两种编号混用。
 
 这些是链路与预算证据，不是召回率或模型语义准确率。Local评级表仍为36列、无已确认表头，目录页仍为表格；

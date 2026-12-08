@@ -110,7 +110,8 @@ class IngestionPipeline:
         raw = await asyncio.to_thread(self._build_sync, data_dir)
         status = str(raw.get("status") or "completed")
         cache_invalidated = False
-        if status == "completed" and int(raw.get("chunks_written") or 0) > 0:
+        if (status in {"completed", "partial"}
+                and (int(raw.get("chunks_written") or 0) > 0 or raw.get("state_recovered"))):
             await self._index_changed.notify_index_changed()
             cache_invalidated = True
 
@@ -204,8 +205,12 @@ class IngestionPipeline:
         if not new_files:
             logger.info("[INGESTION] 本次无需建库 pending_files=0")
             all_skipped = len(skipped_files) == len(all_files)
+            recovered = False
+            if not all_skipped:
+                recovered = self._writer.complete_pending_ingestion(source_root=str(data_path.resolve()))
             return {
-                "status": "no_eligible_files" if all_skipped else "up_to_date",
+                "status": "no_eligible_files" if all_skipped else ("completed" if recovered else "up_to_date"),
+                "state_recovered": recovered,
                 "data_dir": str(data_dir),
                 "files_discovered": len(all_files),
                 "files_selected": 0,
@@ -263,13 +268,17 @@ class IngestionPipeline:
         files_intentionally_skipped = 0
         quality_files: list[dict[str, object]] = []
         cpu_parse_total = 0.0
+        writing_started = False
 
         def flush_batch(
             batch_chunks: list[KnowledgeDocument],
             completed_files: dict[str, str],
         ) -> None:
-            nonlocal total_written, batch_counter
+            nonlocal total_written, batch_counter, writing_started
             batch_counter += 1
+            if not writing_started:
+                self._writer.begin_ingestion(source_root=source_root)
+                writing_started = True
             logger.info("[INGESTION] 建库批次开始 batch=%s chunks=%s", batch_counter, len(batch_chunks))
             self._writer.write(
                 batch_chunks,
@@ -372,6 +381,12 @@ class IngestionPipeline:
                 tail_chunks = [chunk for _, _, chunks in buffer for chunk in chunks]
                 tail_done = {path: fingerprint for path, fingerprint, _ in buffer}
                 flush_batch(tail_chunks, tail_done)
+            complete = files_failed == 0 and files_empty == 0
+            recovered = False
+            if writing_started:
+                self._writer.finish_ingestion(success=complete)
+            elif complete:
+                recovered = self._writer.complete_pending_ingestion(source_root=source_root)
         except BaseException:
             logger.exception(
                 "[INGESTION] 建库中止 processed=%s/%s succeeded=%s failed=%s empty=%s written_chunks=%s",
@@ -380,6 +395,11 @@ class IngestionPipeline:
             if pool is not None:
                 pool.terminate()
                 pool.join()
+            if writing_started:
+                try:
+                    self._writer.finish_ingestion(success=False)
+                except Exception:
+                    logger.exception("无法保存Chunk建库中断状态")
             raise
         else:
             if pool is not None:
@@ -414,7 +434,7 @@ class IngestionPipeline:
                 "quality_files": quality_files,
             }
         return {
-            "status": "completed",
+            "status": "completed" if complete else "partial",
             "data_dir": str(data_dir),
             "files_discovered": len(all_files),
             "files_selected": len(new_files),
@@ -424,6 +444,9 @@ class IngestionPipeline:
             "skipped_files": skipped_files,
             "intentionally_skipped": files_intentionally_skipped,
             "quality_files": quality_files,
+            "files_failed": files_failed,
+            "files_empty": files_empty,
+            "state_recovered": recovered,
         }
 
     @staticmethod

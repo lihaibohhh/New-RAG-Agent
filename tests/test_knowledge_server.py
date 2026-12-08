@@ -17,9 +17,10 @@ from knowledge.contracts import (
     RetrievalResult,
     StoredChunk,
     KnowledgeDocument,
+    KnowledgeNotReadyError,
 )
 from knowledge.rag.infrastructure.corpus import (
-    MigratingChunkCorpusAdapter,
+    ChunkCorpusAdapter,
 )
 from knowledge.foundation.chunk_store import SQLiteChunkStoreAdapter
 from knowledge.client import (
@@ -266,6 +267,35 @@ def service(tmp_path: Path):
 
 
 @pytest.mark.asyncio
+async def test_not_ready_returns_503_without_blocking_liveness(service, monkeypatch):
+    app, runtime, root = service
+    store = SQLiteChunkStoreAdapter(database_path=str(root / "chunks.sqlite3"))
+    store.write([KnowledgeDocument("partial", metadata={"chunk_id": "partial"})],
+                batch_label="first", global_offset=0)
+
+    async def health():
+        return RagHealthStatus(ready=False, state="chunk_store_building", details={})
+
+    monkeypatch.setattr(runtime.rag, "health", health)
+    monkeypatch.setattr(runtime.rag, "read_chunks", store.list_chunks)
+    async with LifespanManager(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://knowledge.test") as http:
+            assert (await http.get("/api/v1/health/live")).status_code == 200
+            ready = await http.get("/api/v1/health/ready")
+            assert ready.status_code == 503 and not ready.json()["ready"]
+            assert (await http.get("/api/v1/admin/chunks?limit=1")).status_code == 401
+        remote = HttpRagService(base_url="http://knowledge.test", api_key="test-secret", transport=transport)
+        try:
+            with pytest.raises(KnowledgeNotReadyError, match="building"):
+                await remote.read_chunks(limit=1)
+            store.finish_ingestion(success=True)
+            assert (await remote.read_chunks(limit=1))[0].content == "partial"
+        finally:
+            await remote.close()
+
+
+@pytest.mark.asyncio
 async def test_search_requires_key_and_preserves_traceability(service) -> None:
     app, runtime, _ = service
     async with LifespanManager(app):
@@ -454,36 +484,23 @@ async def test_remote_runtime_uses_http_service_without_local_chroma(service) ->
 
 
 @pytest.mark.asyncio
-async def test_chunk_store_migrates_legacy_corpus_only_once(tmp_path: Path) -> None:
-    class LegacyCorpus:
-        def __init__(self) -> None:
-            self.calls = 0
+async def test_chunk_store_requires_explicit_build_completion(tmp_path: Path) -> None:
+    from knowledge.contracts import KnowledgeNotReadyError
 
-        def list_documents(self) -> list[KnowledgeDocument]:
-            self.calls += 1
-            return [
-                KnowledgeDocument(
-                    content="规范正文",
-                    metadata={
-                        "source_file": "legacy.pdf",
-                        "page": 3,
-                        "chunk_id": "legacy-3",
-                    },
-                )
-            ]
-
-    legacy = LegacyCorpus()
     store = SQLiteChunkStoreAdapter(database_path=str(tmp_path / "chunks.sqlite3"))
-    corpus = MigratingChunkCorpusAdapter(store=store, legacy_source=legacy)
-
+    corpus = ChunkCorpusAdapter(store=store)
+    store.write([KnowledgeDocument("规范正文", metadata={
+        "chunk_id": "chunk-3", "source_file": "report.pdf", "page": 3,
+    })], batch_label="test", global_offset=0)
+    with pytest.raises(KnowledgeNotReadyError):
+        await corpus.list_chunks(limit=1)
+    store.finish_ingestion(success=True)
     first = corpus.list_documents()
     second = await corpus.list_chunks(limit=10)
-
-    assert legacy.calls == 1
-    assert first[0].metadata.chunk_id == "legacy-3"
-    assert second[0].metadata.source_file == "legacy.pdf"
+    assert first[0].metadata.chunk_id == "chunk-3"
+    assert second[0].metadata.source_file == "report.pdf"
     assert second[0].metadata.source_page == 3
-    assert store.snapshot_complete() is True
+    assert store.readiness()["ready"] is True
 
 
 @pytest.mark.asyncio

@@ -7,7 +7,7 @@ from pathlib import Path
 from langchain_core.documents import Document
 
 
-def load_all_chunks(db_path: Path) -> list[Document]:
+def load_all_chunks(chunk_store_path: Path) -> list[Document]:
     """通过 RAG 管理服务读取全量 Chunk，不加载 Embedding 模型。"""
     if os.getenv("KNOWLEDGE_SERVICE_URL", "").strip():
         from knowledge.client import create_configured_rag_service
@@ -25,9 +25,9 @@ def load_all_chunks(db_path: Path) -> list[Document]:
         from knowledge.rag.runtime import read_chunks_sync
 
         stored_chunks = read_chunks_sync(
-            chroma_dir=str(db_path),
+            chunk_store_path=str(chunk_store_path),
         )
-        source_label = str(db_path)
+        source_label = str(chunk_store_path)
 
     print(f"[generator] 通过 RAG 管理服务读取 chunks：{source_label}")
     documents = [

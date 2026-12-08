@@ -11,6 +11,10 @@ class KnowledgeValidationError(ValueError):
     """Knowledge Service 请求参数不符合公共契约。"""
 
 
+class KnowledgeNotReadyError(RuntimeError):
+    """知识语料尚未完成建库，不能读取不完整快照。"""
+
+
 def normalize_chunk_ids(chunk_ids: list[str] | tuple[str, ...]) -> tuple[str, ...]:
     """限制一次原文批量读取，保留请求顺序并去重。"""
     if not isinstance(chunk_ids, (list, tuple)) or len(chunk_ids) > 100:

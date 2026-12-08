@@ -143,12 +143,16 @@ def assess_document_quality(document: ParsedDocument, store: JsonDocumentStore) 
             findings.append(QualityFinding("parser_reported_incomplete", "error", details={"warning": warning}))
     pdf = None
     try:
-        if document.source_asset is not None:
+        if document.source_pdf is not None:
             import fitz
 
-            pdf = fitz.open(stream=store.load_asset(document.source_asset), filetype="pdf")
-            if document.page_count is not None and len(pdf) != document.page_count:
-                findings.append(QualityFinding("source_page_count_mismatch", "error"))
+            try:
+                pdf = fitz.open(store.resolve_source_pdf(document.source_pdf))
+                if document.page_count is not None and len(pdf) != document.page_count:
+                    findings.append(QualityFinding("source_page_count_mismatch", "error"))
+            except (OSError, ValueError) as exc:
+                findings.append(QualityFinding("source_pdf_unavailable", "error",
+                                               details={"error_type": type(exc).__name__}))
         else:
             findings.append(QualityFinding("source_pdf_unavailable", "error"))
         if document.raw_parse_asset is not None:

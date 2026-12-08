@@ -165,7 +165,7 @@ async def test_local_preserves_cells_and_short_text_without_tokenizer_or_markdow
     assert all(c.column_header is None for c in table.cells)
     assert any(isinstance(b, TextBlock) and b.text == "S" for b in doc.blocks)
     assert not any(isinstance(b, TextBlock) and b.text == "Revenue" for b in doc.blocks)
-    assert store.load_asset(doc.source_asset) == pdf_path.read_bytes()
+    assert store.resolve_source_pdf(doc.source_pdf).read_bytes() == pdf_path.read_bytes()
     assert store.load(doc.document_id) == doc
 
 
@@ -398,6 +398,6 @@ async def test_docling_native_protocol_segments_retry_and_asset_lifetime(
     assert all(not p.exists() for p in paths)
     assert len(json.loads(store.load_asset(doc.raw_parse_asset))["segments"]) == 2
     assert store.load(doc.document_id) == doc
-    assert store.load_asset(doc.source_asset) == pdf_path.read_bytes()
+    assert store.resolve_source_pdf(doc.source_pdf).read_bytes() == pdf_path.read_bytes()
     result = DocumentProcessor(count_tokens=len, max_tokens=300).process(doc)
     assert to_parse_result(result).chunks

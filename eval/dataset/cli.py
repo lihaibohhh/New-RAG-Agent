@@ -10,7 +10,7 @@ from eval.dataset.bundle import save_dataset_bundle
 from eval.dataset.generator import generate_no_answer_cases, generate_qa_pairs
 from eval.dataset.sampling import build_evidence_units, stratified_sample
 from eval.dataset.sources import load_all_chunks
-from react_agent.configuration.settings import settings
+from knowledge.settings import KnowledgeSettings
 from react_agent.models import load_chat_model
 
 _SRC_ROOT = Path(__file__).resolve().parents[2]
@@ -54,7 +54,7 @@ def main() -> None:
     if not data_dir.exists() and not os.getenv("KNOWLEDGE_SERVICE_URL", "").strip():
         raise SystemExit(f"[error] data_dir 不存在：{data_dir}")
 
-    chunks = load_all_chunks(settings.tools.vector_store.CHROMA_DB_PATH)
+    chunks = load_all_chunks(Path(KnowledgeSettings.from_env().storage.chunk_store_path))
     sampled = stratified_sample(chunks, args.max_chunks, args.seed)
     units = build_evidence_units(
         sampled,

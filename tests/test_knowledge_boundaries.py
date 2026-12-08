@@ -172,17 +172,17 @@ def test_offline_chunk_reader_does_not_create_full_runtime(monkeypatch) -> None:
     observed: dict[str, object] = {}
 
     class Reader:
-        def __init__(self, *, chroma_dir: str) -> None:
-            observed["chroma_dir"] = chroma_dir
+        def __init__(self, *, database_path: str) -> None:
+            observed["chunk_store_path"] = database_path
 
         async def list_chunks(self, **kwargs):
             observed.update(kwargs)
             return [StoredChunk("chunk-1", "content")]
 
-    monkeypatch.setattr(rag_runtime, "ChromaKnowledgeBaseAdapter", Reader)
+    monkeypatch.setattr(rag_runtime, "SQLiteChunkStoreAdapter", Reader)
 
     chunks = rag_runtime.read_chunks_sync(
-        chroma_dir="test-chroma",
+        chunk_store_path="test-chunks.sqlite3",
         source_file="report.pdf",
         offset=2,
         limit=3,
@@ -190,7 +190,7 @@ def test_offline_chunk_reader_does_not_create_full_runtime(monkeypatch) -> None:
 
     assert chunks == (StoredChunk("chunk-1", "content"),)
     assert observed == {
-        "chroma_dir": "test-chroma",
+        "chunk_store_path": "test-chunks.sqlite3",
         "source_file": "report.pdf",
         "offset": 2,
         "limit": 3,
@@ -278,6 +278,12 @@ def test_single_worker_ingestion_does_not_create_process_pool(
     class Writer:
         def __init__(self) -> None:
             self.documents: list[KnowledgeDocument] = []
+
+        def begin_ingestion(self, *, source_root: str) -> None:
+            pass
+
+        def finish_ingestion(self, *, success: bool) -> None:
+            pass
 
         def write(self, documents, **_kwargs) -> None:
             self.documents.extend(documents)
