@@ -17,6 +17,7 @@ from .contracts import (
     ParsedDocument,
     RelatedContext,
     SourceRegion,
+    SourcePdfRef,
     TableBlock,
     TableCell,
     TextBlock,
@@ -24,7 +25,6 @@ from .contracts import (
 
 
 _SUFFIXES = {
-    "application/pdf": ".pdf",
     "application/json": ".json",
     "image/png": ".png",
     "image/jpeg": ".jpg",
@@ -37,8 +37,49 @@ _SUFFIXES = {
 class JsonDocumentStore:
     """每份文档一个JSON、资产按内容哈希保存；读回仍为类型化文档。"""
 
-    def __init__(self, root: str | Path) -> None:
+    def __init__(self, root: str | Path, *, source_root: str | Path | None = None) -> None:
         self.root = Path(root).resolve()
+        self.source_root = Path(source_root).resolve() if source_root is not None else None
+
+    def reference_source_pdf(
+        self, path: str | Path, *, source_root: str | Path | None = None,
+    ) -> SourcePdfRef:
+        """记录源文件位置和指纹，不将PDF复制到证据目录。"""
+        path = Path(path).resolve()
+        root = self.source_root or (Path(source_root).resolve() if source_root else path.parent)
+        if path.suffix.lower() != ".pdf" or not path.is_file():
+            raise DocumentValidationError("源PDF不存在或格式无效")
+        if not path.is_relative_to(root):
+            raise DocumentValidationError("源PDF路径超出语料根目录")
+        digest, size = self._file_digest(path)
+        reference = SourcePdfRef(path.relative_to(root).as_posix(), digest, size, str(root))
+        reference.validate()
+        return reference
+
+    @staticmethod
+    def _file_digest(path: Path) -> tuple[str, int]:
+        digest = hashlib.sha256()
+        size = 0
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+                size += len(block)
+        return digest.hexdigest(), size
+
+    def resolve_source_pdf(self, reference: SourcePdfRef) -> Path:
+        reference.validate()
+        root = self.source_root or Path(reference.root_path).resolve()
+        path = (root / reference.relative_path).resolve()
+        if not path.is_relative_to(root) or path.suffix.lower() != ".pdf":
+            raise DocumentValidationError("源PDF路径超出语料根目录或格式无效")
+        if not path.is_file():
+            raise DocumentValidationError("源PDF不存在，无法回查原始证据")
+        if path.stat().st_size != reference.size_bytes:
+            raise DocumentValidationError("源PDF大小已变化，不能作为原始证据")
+        digest, size = self._file_digest(path)
+        if digest.lower() != reference.sha256.lower() or size != reference.size_bytes:
+            raise DocumentValidationError("源PDF内容哈希已变化，不能作为原始证据")
+        return path
 
     def save(self, document: ParsedDocument) -> Path:
         payload = json.dumps(
@@ -184,10 +225,10 @@ def _decode_document(data: dict) -> ParsedDocument:
         **{
             key: value
             for key, value in data.items()
-            if key not in {"blocks", "source_asset", "raw_parse_asset", "warnings"}
+            if key not in {"blocks", "source_pdf", "raw_parse_asset", "warnings"}
         },
         blocks=tuple(blocks),
-        source_asset=_asset(data["source_asset"]),
+        source_pdf=SourcePdfRef(**data["source_pdf"]) if data.get("source_pdf") else None,
         raw_parse_asset=_asset(data["raw_parse_asset"]),
         warnings=tuple(data.get("warnings", ())),
     )

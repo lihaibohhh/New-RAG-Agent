@@ -226,7 +226,8 @@ def test_pipeline_remembers_navigation_skip_without_initializing_writer(toc_pdf,
     monkeypatch.setattr(service, "summarize_last_run", lambda: None)
     manifest = JsonIngestionManifestAdapter(tmp_path / "manifest.json")
     pipeline = IngestionPipeline(
-        writer=SimpleNamespace(initialize=forbidden, write=forbidden), manifest=manifest,
+        writer=SimpleNamespace(initialize=forbidden, write=forbidden,
+                               complete_pending_ingestion=lambda **kwargs: False), manifest=manifest,
         preflight=SimpleNamespace(ensure_ready=lambda: None),
         document_parser=parser_service(JsonDocumentStore(tmp_path / "evidence")),
         index_changed=SimpleNamespace(notify_index_changed=forbidden),

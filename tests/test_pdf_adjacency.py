@@ -93,6 +93,7 @@ async def test_chunk_store_preserves_structured_adjacency(tmp_path):
     documents = parse_result_to_documents(result, original_path="report.pdf")
     store = SQLiteChunkStoreAdapter(database_path=str(tmp_path / "chunks.sqlite3"))
     store.write(documents, batch_label="test", global_offset=0)
+    store.finish_ingestion(success=True)
     stored = {c.chunk_id: c for c in await store.list_chunks()}
     assert stored[a.chunk_id].metadata["next_chunk_id"] == b.chunk_id
     assert stored[b.chunk_id].metadata["previous_chunk_id"] == a.chunk_id

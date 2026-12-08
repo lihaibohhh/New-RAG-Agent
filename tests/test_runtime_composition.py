@@ -28,6 +28,8 @@ from react_agent.conversations.infrastructure.checkpointer_factory import (
 )
 from react_agent.configuration.settings import LLMConfig, Settings
 from knowledge.contracts import (
+    KnowledgeDocument,
+    KnowledgeNotReadyError,
     RetrievedChunk,
     RetrievalResult,
     WarmupStatus,
@@ -280,14 +282,84 @@ async def test_admin_composition_does_not_load_query_models(monkeypatch) -> None
         return {"status": "knowledge_base_ready", "chunk_count": 3}
 
     monkeypatch.setattr(rag_service._knowledge_base, "inspect", inspect)
+    monkeypatch.setattr(rag_service._chunk_corpus, "readiness",
+                        lambda: {"ready": True, "state": "ready", "chunk_count": 3})
     try:
         health = await rag_service.health()
 
         assert health.ready is True
         assert health.details["knowledge_base"]["chunk_count"] == 3
         assert not hasattr(rag_service, "_admin_service")
-        assert rag_service._vector_retriever._vectorstore is None
+        assert rag_service._vector_retriever._collection is None
         assert rag_service._reranker._model is None
+        assert runtime._resources._embedding_provider is None
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.asyncio
+async def test_unfinished_corpus_blocks_all_reads_before_models_or_cache(tmp_path, monkeypatch):
+    from knowledge.foundation.chunk_store import SQLiteChunkStoreAdapter
+
+    store = SQLiteChunkStoreAdapter(database_path=str(tmp_path / "chunks.sqlite3"))
+    store.write([KnowledgeDocument("partial", metadata={"chunk_id": "id"})],
+                batch_label="test", global_offset=0)
+    runtime = create_test_knowledge_runtime()
+    rag = runtime.rag
+    monkeypatch.setattr(rag._chunk_corpus, "_store", store)
+
+    async def unexpected_chroma():
+        pytest.fail("未就绪库不应访问Chroma")
+
+    monkeypatch.setattr(rag._knowledge_base, "inspect", unexpected_chroma)
+    try:
+        for call in (
+            lambda: rag.search("query"), lambda: rag.evaluation_search("query"),
+            rag.warmup, rag.ensure_ready, lambda: rag.read_chunks(limit=1),
+            lambda: rag.get_chunks_by_ids(["id"]), lambda: rag.read_table_evidence("id"),
+        ):
+            with pytest.raises(KnowledgeNotReadyError, match="building"):
+                await call()
+        health = await rag.health()
+        assert not health.ready and health.state == "chunk_store_building"
+        assert runtime._resources._embedding_provider is None
+        assert rag._vector_retriever._collection is None
+        assert rag._reranker._model is None
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.asyncio
+async def test_sqlite_read_failure_is_visible_in_readiness(tmp_path, monkeypatch):
+    from knowledge.foundation.chunk_store import SQLiteChunkStoreAdapter
+
+    path = tmp_path / "broken.sqlite3"
+    path.write_bytes(b"invalid sqlite fixture")
+    runtime = create_test_knowledge_runtime()
+    monkeypatch.setattr(runtime.rag._chunk_corpus, "_store",
+                        SQLiteChunkStoreAdapter(database_path=str(path)))
+    try:
+        health = await runtime.rag.health()
+        assert not health.ready and health.state == "chunk_store_error"
+        assert health.details["chunk_store"]["error_type"] == "DatabaseError"
+        assert runtime._resources._embedding_provider is None
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.asyncio
+async def test_readiness_reports_index_count_mismatch_without_models(monkeypatch):
+    runtime = create_test_knowledge_runtime()
+
+    async def inspect():
+        return {"status": "knowledge_base_ready", "chunk_count": 2}
+
+    monkeypatch.setattr(runtime.rag._knowledge_base, "inspect", inspect)
+    monkeypatch.setattr(runtime.rag._chunk_corpus, "readiness",
+                        lambda: {"ready": True, "state": "ready", "chunk_count": 3})
+    try:
+        health = await runtime.rag.health()
+        assert not health.ready and health.state == "index_count_mismatch"
         assert runtime._resources._embedding_provider is None
     finally:
         await runtime.close()
@@ -320,7 +392,7 @@ async def test_ingestion_composition_does_not_load_rag_query_models() -> None:
     assert not hasattr(runtime.ingestion, "_get_ingestion_pipeline")
     assert runtime.rag._bm25_retriever is not None
     assert runtime.rag._vector_retriever is not None
-    assert runtime.rag._vector_retriever._vectorstore is None
+    assert runtime.rag._vector_retriever._collection is None
     assert runtime.rag._reranker._model is None
     assert runtime._resources._embedding_provider is None
     await runtime.close()

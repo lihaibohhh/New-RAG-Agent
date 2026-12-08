@@ -1,85 +1,67 @@
-"""Chroma 向量候选召回。"""
-
+"""Chroma 仅召回 ID，正文与溯源元数据从 SQLite 批量读取。"""
 from __future__ import annotations
 
 import threading
 from collections.abc import Callable
 from typing import Any
 
-from knowledge.contracts import KnowledgeDocument
+from knowledge.contracts import KnowledgeDocument, KnowledgeNotReadyError
+from knowledge.foundation.vector_index import COLLECTION_NAME, VECTOR_FORMAT, VECTOR_FORMAT_KEY
+from knowledge.rag.contracts import ChunkStorePort
 from knowledge.rag.infrastructure.chroma import validate_chroma_directory
 
 
 class ChromaCandidateRetriever:
     def __init__(
-        self,
-        *,
-        chroma_dir: str,
-        top_k: int,
-        embedding_provider: Callable[[], Any],
+        self, *, chroma_dir: str, top_k: int,
+        embedding_provider: Callable[[], Any], store: ChunkStorePort,
     ) -> None:
         self._chroma_dir = chroma_dir
-        self._top_k = top_k
+        self._top_k = max(1, min(int(top_k), 100))
         self._embedding_provider = embedding_provider
-        self._vectorstore: Any | None = None
+        self._store = store
+        self._collection: Any | None = None
         self._lock = threading.Lock()
 
-    def _get_vectorstore(self) -> Any:
-        if self._vectorstore is not None:
-            return self._vectorstore
+    def _get_collection(self) -> Any:
+        if self._collection is not None:
+            return self._collection
         with self._lock:
-            if self._vectorstore is not None:
-                return self._vectorstore
-            from langchain_chroma import Chroma
-
-            chroma_dir = str(validate_chroma_directory(self._chroma_dir))
-            self._vectorstore = Chroma(
-                persist_directory=chroma_dir,
-                embedding_function=self._embedding_provider(),
-            )
-            return self._vectorstore
+            if self._collection is None:
+                import chromadb
+                from chromadb.config import Settings
+                path = str(validate_chroma_directory(self._chroma_dir))
+                collection = chromadb.PersistentClient(
+                    path=path, settings=Settings(anonymized_telemetry=False),
+                ).get_collection(
+                    COLLECTION_NAME, embedding_function=None,
+                )
+                if (collection.metadata or {}).get(VECTOR_FORMAT_KEY) != VECTOR_FORMAT:
+                    raise KnowledgeNotReadyError("向量索引格式不匹配，请重新建库")
+                self._collection = collection
+        return self._collection
 
     def retrieve(self, query: str) -> list[KnowledgeDocument]:
-        documents = self._get_vectorstore().similarity_search(query, k=self._top_k)
-        return [_from_langchain(document) for document in documents or []]
-
-    def list_documents(self) -> list[KnowledgeDocument]:
-        result = self._get_vectorstore().get(include=["documents", "metadatas"])
-        if not result or not result.get("documents"):
+        self._store.require_ready()
+        collection = self._get_collection()
+        count = collection.count()
+        if not count:
             return []
-        ids = list(result.get("ids") or [])
-        texts = list(result.get("documents") or [])
-        metadatas = list(result.get("metadatas") or [])
-        documents: list[KnowledgeDocument] = []
-        for index, text in enumerate(texts):
-            metadata = dict(metadatas[index] or {}) if index < len(metadatas) else {}
-            document_id = str(ids[index]) if index < len(ids) else None
-            documents.append(
-                KnowledgeDocument(
-                    content=str(text or ""),
-                    metadata=metadata,
-                    document_id=document_id,
-                )
-            )
+        embedding = self._embedding_provider().embed_query(query)
+        result = collection.query(
+            query_embeddings=[embedding], n_results=min(self._top_k, count), include=[],
+        )
+        identifiers = [str(identifier) for identifier in (result.get("ids") or [[]])[0]]
+        documents = self._store.get_documents_by_ids(identifiers)
+        if len(documents) != len(identifiers):
+            raise KnowledgeNotReadyError("向量索引与正文库不一致，请完成建库")
         return documents
 
     def warmup(self) -> None:
-        self._get_vectorstore()
+        self._store.require_ready()
+        self._get_collection()
         self._embedding_provider().embed_query("知识库检索预热")
 
     async def close(self) -> None:
-        """Release the lazily created Chroma wrapper."""
         with self._lock:
-            self._vectorstore = None
-
-
-def _from_langchain(document: Any) -> KnowledgeDocument:
-    document_id = getattr(document, "id", None)
-    return KnowledgeDocument(
-        content=str(document.page_content or ""),
-        metadata=dict(document.metadata or {}),
-        document_id=str(document_id) if document_id not in (None, "") else None,
-    )
-
-
-__all__ = ["ChromaCandidateRetriever"]
+            self._collection = None

@@ -59,6 +59,7 @@ def ingest(tmp_path, document=None):
     documents = parse_result_to_documents(result, original_path="report.pdf")
     chunks = SQLiteChunkStoreAdapter(database_path=str(tmp_path / "chunks.sqlite3"))
     chunks.write(documents, batch_label="test", global_offset=0)
+    chunks.finish_ingestion(success=True)
     reader = TableEvidenceReader(corpus=chunks, root=evidence.root)
     return documents, chunks, evidence, reader
 

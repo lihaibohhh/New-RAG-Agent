@@ -5,15 +5,17 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import threading
 import time
 from collections.abc import Callable
 from typing import Any, Literal, TypedDict
 
 from knowledge.contracts import (
+    EvaluationRetrievalResult,
     RagHealthStatus,
+    RetrievalResult,
     StoredChunk,
     TableEvidence,
+    WarmupStatus,
 )
 from knowledge.rag.application import RetrievalApplicationService
 from knowledge.rag.contracts import (
@@ -21,13 +23,12 @@ from knowledge.rag.contracts import (
     WarmupServicePort,
 )
 from knowledge.rag.infrastructure.bm25 import (
-    LazyBm25CandidateRetrieverAdapter,
-    RedisBm25Repository,
+    SQLiteBm25CandidateRetrieverAdapter,
 )
+from knowledge.foundation.chunk_store import SQLiteChunkStoreAdapter
 from knowledge.rag.infrastructure.chroma import ChromaKnowledgeBaseAdapter
 from knowledge.rag.infrastructure.corpus import (
-    ChromaCorpusReaderAdapter,
-    MigratingChunkCorpusAdapter,
+    ChunkCorpusAdapter,
 )
 from knowledge.rag.infrastructure.redis import RedisClientManager
 from knowledge.rag.infrastructure.reranker import RerankerProviderAdapter
@@ -248,13 +249,13 @@ class RagWarmupManager:
 
 async def read_chunks(
     *,
-    chroma_dir: str,
+    chunk_store_path: str,
     source_file: str | None = None,
     offset: int = 0,
     limit: int | None = None,
 ) -> tuple[StoredChunk, ...]:
-    """离线读取指定 Chroma，不创建完整 Knowledge Runtime。"""
-    reader = ChromaKnowledgeBaseAdapter(chroma_dir=chroma_dir)
+    """离线读取指定 SQLite 正文库，不创建模型或向量客户端。"""
+    reader = SQLiteChunkStoreAdapter(database_path=chunk_store_path)
     chunks = await reader.list_chunks(
         source_file=source_file,
         offset=offset,
@@ -265,7 +266,7 @@ async def read_chunks(
 
 def read_chunks_sync(
     *,
-    chroma_dir: str,
+    chunk_store_path: str,
     source_file: str | None = None,
     offset: int = 0,
     limit: int | None = None,
@@ -276,7 +277,7 @@ def read_chunks_sync(
     except RuntimeError:
         return asyncio.run(
             read_chunks(
-                chroma_dir=chroma_dir,
+                chunk_store_path=chunk_store_path,
                 source_file=source_file,
                 offset=offset,
                 limit=limit,
@@ -298,7 +299,6 @@ class LocalRagService(RetrievalApplicationService):
         device_provider: Callable[[], Literal["cpu", "cuda"]],
         embedding_provider: Callable[[], Any],
         chunk_store_provider: Callable[[], ChunkStorePort],
-        knowledge_write_lock: threading.RLock,
         evidence_store_path: str | None = None,
     ) -> None:
         profile = config.tuning.profile(device_provider())
@@ -322,15 +322,9 @@ class LocalRagService(RetrievalApplicationService):
             threshold=config.redis.semantic_cache_threshold,
             min_score=config.redis.semantic_cache_min_score,
         )
-        bm25_repository = RedisBm25Repository(
-            hmac_secret=config.redis.bm25_hmac_secret,
-            ttl=config.redis.bm25_index_ttl,
-            redis_provider=self._redis_resources.get_sync,
-        )
-        self._chunk_corpus = MigratingChunkCorpusAdapter(
-            store=chunk_store_provider(),
-            legacy_source=ChromaCorpusReaderAdapter(chroma_dir=chroma_dir),
-            lock=knowledge_write_lock,
+        chunk_store = chunk_store_provider()
+        self._chunk_corpus = ChunkCorpusAdapter(
+            store=chunk_store,
         )
         from knowledge.rag.infrastructure.table_evidence import TableEvidenceReader
 
@@ -342,10 +336,10 @@ class LocalRagService(RetrievalApplicationService):
             chroma_dir=chroma_dir,
             top_k=10,
             embedding_provider=embedding_provider,
+            store=chunk_store,
         )
-        self._bm25_retriever = LazyBm25CandidateRetrieverAdapter(
-            repository=bm25_repository,
-            corpus_reader=self._chunk_corpus,
+        self._bm25_retriever = SQLiteBm25CandidateRetrieverAdapter(
+            store=chunk_store,
             top_k=10,
         )
         self._reranker = RerankerProviderAdapter(
@@ -389,18 +383,47 @@ class LocalRagService(RetrievalApplicationService):
         self,
         wait_seconds: int | float = 20,
     ) -> dict[str, Any]:
+        await asyncio.to_thread(self._chunk_corpus.prepare)
         return await self._operations.ensure_ready(wait_seconds)
+
+    async def search(self, query: str, **kwargs: Any) -> RetrievalResult:
+        await asyncio.to_thread(self._chunk_corpus.prepare)
+        return await super().search(query, **kwargs)
+
+    async def evaluation_search(self, query: str, **kwargs: Any) -> EvaluationRetrievalResult:
+        await asyncio.to_thread(self._chunk_corpus.prepare)
+        return await super().evaluation_search(query, **kwargs)
+
+    async def warmup(self) -> WarmupStatus:
+        await asyncio.to_thread(self._chunk_corpus.prepare)
+        return await super().warmup()
 
     async def health(self) -> RagHealthStatus:
         snapshot = self._operations.get_status()
+        try:
+            chunk_store = await asyncio.to_thread(self._chunk_corpus.readiness)
+        except Exception as exc:
+            logger.exception("[RAG] Chunk库就绪检查失败")
+            return RagHealthStatus(
+                ready=False, state="chunk_store_error",
+                details={"chunk_store": {"error_type": type(exc).__name__}, "runtime": snapshot},
+            )
+        if not chunk_store["ready"]:
+            return RagHealthStatus(
+                ready=False, state="chunk_store_" + chunk_store["state"],
+                details={"chunk_store": chunk_store, "runtime": snapshot},
+            )
         knowledge_base = await self._knowledge_base.inspect()
         state = str(knowledge_base.get("status") or "unknown")
+        if knowledge_base.get("chunk_count") != chunk_store.get("chunk_count"):
+            state = "index_count_mismatch"
         return RagHealthStatus(
             ready=state == "knowledge_base_ready",
             state=state,
             details={
                 "knowledge_base": knowledge_base,
                 "runtime": snapshot,
+                "chunk_store": chunk_store,
             },
         )
 

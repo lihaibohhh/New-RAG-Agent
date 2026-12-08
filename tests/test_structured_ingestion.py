@@ -36,13 +36,15 @@ class FakeParser:
 
         with fitz.open() as pdf:
             pdf.new_page().insert_text((50, 80), "Synthetic source PDF for offline tests")
-            source = store.save_asset(pdf.tobytes(), media_type="application/pdf")
+            source_path = store.root.parent / "fixture.pdf"
+            source_path.write_bytes(pdf.tobytes())
+            source = store.reference_source_pdf(source_path)
         raw = store.save_asset(b'{"offline_fake":true}', media_type="application/json")
         return ParsedDocument(
             "report", "report.pdf", self.name,
             (TextBlock(BlockInfo("text", "report", (SourceRegion(1),)), self.text),),
             page_count=1,
-            source_asset=source, raw_parse_asset=raw,
+            source_pdf=source, raw_parse_asset=raw,
         )
 
     async def parse(self, request):
@@ -181,6 +183,7 @@ async def test_evidence_exists_before_tokenization_and_ids_survive_sqlite(tmp_pa
     documents = parse_result_to_documents(parsed, original_path="report.pdf")
     chunks = SQLiteChunkStoreAdapter(database_path=str(tmp_path / "chunks.sqlite3"))
     chunks.write(documents, batch_label="test", global_offset=0)
+    chunks.finish_ingestion(success=True)
     stored = await chunks.list_chunks()
     assert len(stored) == len(documents)
     assert all(len(item.content) <= 64 for item in stored)
@@ -289,4 +292,4 @@ def test_real_local_pdf_survives_windows_spawn_and_worker_bridge(tmp_path):
     metadata = documents[0].metadata.to_storage_dict()
     document = JsonDocumentStore(tmp_path / "evidence").load(metadata["document_id"])
     assert document.source_file == "report.pdf"
-    assert JsonDocumentStore(tmp_path / "evidence").load_asset(document.source_asset) == path.read_bytes()
+    assert JsonDocumentStore(tmp_path / "evidence").resolve_source_pdf(document.source_pdf).read_bytes() == path.read_bytes()

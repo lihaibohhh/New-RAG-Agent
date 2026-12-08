@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import asdict, replace
 import json
-from pathlib import Path
 
 from knowledge.ingestion.contracts import ParseRequest
 from knowledge.ingestion.document_processing import (
@@ -101,6 +100,9 @@ def load_structured_document(
 
     if request.ocr_policy == "force":
         raise ValueError("本地结构化解析不支持强制OCR，请使用Docling")
+    source_pdf = store.reference_source_pdf(
+        request.file_path, source_root=request.source_root,
+    )
     source_file, industry = source_identity(request.file_path, request.source_root)
     identifier = document_id(request.file_path)
     blocks = []
@@ -283,9 +285,6 @@ def load_structured_document(
                         ),
                     )
                 )
-        source_asset = store.save_asset(
-            Path(request.file_path).read_bytes(), media_type="application/pdf"
-        )
         raw_asset = store.save_asset(
             json.dumps(snapshot, ensure_ascii=False, allow_nan=False).encode("utf-8"),
             media_type="application/json",
@@ -297,7 +296,7 @@ def load_structured_document(
             tuple(blocks),
             page_count=len(pdf),
             parser_version=f"pymupdf={fitz.VersionBind};pdfplumber={pdfplumber.__version__}",
-            source_asset=source_asset,
+            source_pdf=source_pdf,
             raw_parse_asset=raw_asset,
             industry=industry,
             warnings=tuple(warnings),

@@ -106,9 +106,8 @@ class DoclingServiceAdapter:
         if path.suffix.lower() != ".pdf":
             raise DoclingParserError("Docling结构化入口只接收PDF")
         page_count = await self._read_page_count(path)
-        source_bytes = await asyncio.to_thread(path.read_bytes)
-        source_asset = await asyncio.to_thread(
-            store.save_asset, source_bytes, media_type="application/pdf"
+        source_pdf = await asyncio.to_thread(
+            store.reference_source_pdf, path, source_root=normalized.source_root,
         )
         headers = {"accept": "application/json"}
         if self._api_key:
@@ -153,7 +152,7 @@ class DoclingServiceAdapter:
                                 store=store,
                                 page_offset=segment.page_offset,
                                 segment_id=f"segment_{segment.index:04d}",
-                                source_asset=source_asset,
+                                source_pdf=source_pdf,
                             )
                             documents.append(document)
                             payloads.append(

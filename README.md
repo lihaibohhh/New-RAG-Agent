@@ -73,8 +73,8 @@ flowchart LR
     RAG --> KS[Knowledge Service]
     MCP[MCP stdio] --> KS
     KS --> RET[BM25 + Vector + RRF + Reranker]
-    RET --> CH[(Chroma)]
-    RET --> CS[(Chunk Store)]
+    RET --> CH[(Chroma: IDs + Vectors)]
+    RET --> CS[(SQLite: Body + FTS5)]
     KS --> RC[(Redis Cache)]
 
     A --> CP[(Checkpoint Store)]
@@ -207,7 +207,14 @@ L0 历史也有固定证据上限，不等于全部原文；当前没有按本�
 新单元依据原始Block关系恢复正文邻接，并支持正文命中后临时补充同页直接相邻的表格。
 自动补充仅接纳完整短表：每张含来源≤1200字符，每次结果最多2张；长表跳过自动补充，原始证据与行组检索保留。
 模型可通过`query_internal_knowledge`的`table_chunk_id/table_block_id/row_start`继续读表；部分行不足以支持全表结论。
-重建须配套新的索引、Chunk库和哈希清单；现有库不会自动迁移。
+完整建库须配套新的索引、Chunk库和哈希清单。
+正文和完整元数据唯一保存在SQLite，FTS5关键词索引随正文同事务更新；Chroma只保存ID、向量和必要的过滤字段。
+关键词召回先选Top-K再关联正文，向量召回按命中ID批量回填SQLite正文，两路结果继续RRF融合和精排。
+建库首次写入前标为`building`；全部批次的Chroma、SQLite和文件清单成功保存后才标为`ready`。
+异常或非严格模式下的文件失败会留下`incomplete`；进程被终止可能留下`building`。重新执行同目录建库可重试未完成文件。
+检索、Chunk查询和表格回取对未就绪库返回503；读取不执行索引构建或等待建库写锁。
+源PDF保留在`KNOWLEDGE_SERVICE_INGESTION_ROOT`内，证据JSON只保存相对路径、SHA256和大小；回查时校验源文件。
+证据目录继续保存完整结构化解析、原生JSON、图表裁剪和质量审计；备份或迁移时需同时保留源语料。
 接线、配置与当前质量边界见[建库处理包](knowledge/ingestion/document_processing/README.md)。
 简化初版的[最终验收](docs/ingestion-final-acceptance-2026-12-07.md)覆盖11份报告的18个原页、102次真实模型调用：26题由旧21/26到新25/26；仍有续表漏召回，正式库未重建。
 旧PDF直接分块接口已经移除，Local/Docling只通过`parse_document`交付原始文档，由统一处理层生成检索单元。`ParseResult/ParsedChunk`继续作为桥接及非PDF契约。

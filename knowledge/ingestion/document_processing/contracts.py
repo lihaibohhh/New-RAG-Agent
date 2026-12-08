@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from dataclasses import asdict, dataclass, field
+from pathlib import PurePosixPath, PureWindowsPath
 import math
 from typing import Literal
 
@@ -37,6 +38,28 @@ class AssetRef:
 
     def validate(self) -> None:
         _validate_asset(self)
+
+
+@dataclass(frozen=True)
+class SourcePdfRef:
+    """源语料引用；root_path供离线调用回退，部署时由配置覆盖根目录。"""
+
+    relative_path: str
+    sha256: str
+    size_bytes: int
+    root_path: str
+
+    def validate(self) -> None:
+        _required_text(self.relative_path)
+        _required_text(self.root_path)
+        relative = PurePosixPath(self.relative_path)
+        if (relative.is_absolute() or ".." in relative.parts or "\\" in self.relative_path
+                or PureWindowsPath(self.relative_path).drive or str(relative) == "."):
+            raise DocumentValidationError("源PDF必须使用语料根目录内的相对路径")
+        _integer(self.size_bytes, minimum=0)
+        if (not isinstance(self.sha256, str) or len(self.sha256) != 64
+                or any(c not in "0123456789abcdefABCDEF" for c in self.sha256)):
+            raise DocumentValidationError("源PDF必须有合法的SHA256指纹")
 
 
 @dataclass(frozen=True)
@@ -160,7 +183,7 @@ class ParsedDocument:
     blocks: tuple[DocumentBlock, ...] = ()
     page_count: int | None = None
     parser_version: str | None = None
-    source_asset: AssetRef | None = None
+    source_pdf: SourcePdfRef | None = None
     raw_parse_asset: AssetRef | None = None
     industry: str | None = None
     warnings: tuple[str, ...] = ()
@@ -175,7 +198,9 @@ class ParsedDocument:
             _text(warning)
         if self.page_count is not None:
             _integer(self.page_count, minimum=1)
-        for asset in (self.source_asset, self.raw_parse_asset):
+        if self.source_pdf is not None:
+            self.source_pdf.validate()
+        for asset in (self.raw_parse_asset,):
             if asset is not None:
                 _validate_asset(asset)
         by_id: dict[str, DocumentBlock] = {}

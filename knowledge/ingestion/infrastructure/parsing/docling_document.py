@@ -4,11 +4,9 @@ from __future__ import annotations
 
 from dataclasses import replace
 import json
-from pathlib import Path
 
 from knowledge.ingestion.contracts import ParseRequest
 from knowledge.ingestion.document_processing import (
-    AssetRef,
     BlockInfo,
     DocumentValidationError,
     FigureBlock,
@@ -16,6 +14,7 @@ from knowledge.ingestion.document_processing import (
     OcrSpan,
     ParsedDocument,
     RelatedContext,
+    SourcePdfRef,
     TableBlock,
     TableCell,
     TextBlock,
@@ -76,11 +75,15 @@ def adapt_docling_document(
     store: JsonDocumentStore,
     page_offset: int = 0,
     segment_id: str = "full",
-    source_asset: AssetRef | None = None,
+    source_pdf: SourcePdfRef | None = None,
 ) -> ParsedDocument:
     """坐标映射回原PDF，保存源响应与裁剪；跨页关联仅沿显式引用。"""
     import fitz
 
+    if source_pdf is None:
+        source_pdf = store.reference_source_pdf(
+            request.file_path, source_root=request.source_root,
+        )
     raw_asset = store.save_asset(
         json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8"),
         media_type="application/json",
@@ -351,10 +354,6 @@ def adapt_docling_document(
                     block, info=replace(block.info, issues=tuple(dict.fromkeys(issues)))
                 )
             )
-        if source_asset is None:
-            source_asset = store.save_asset(
-                Path(request.file_path).read_bytes(), media_type="application/pdf"
-            )
         metadata = payload.get("result", payload)
         warnings = (
             ()
@@ -369,7 +368,7 @@ def adapt_docling_document(
             "docling",
             tuple(linked),
             page_count=len(pdf),
-            source_asset=source_asset,
+            source_pdf=source_pdf,
             raw_parse_asset=raw_asset,
             industry=industry,
             warnings=warnings,

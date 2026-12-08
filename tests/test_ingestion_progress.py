@@ -17,6 +17,12 @@ def test_progress_counts_failures_and_empty_documents_without_claiming_early_com
     import knowledge.ingestion.service as service
 
     class Writer:
+        def begin_ingestion(self, **kwargs):
+            pass
+
+        def finish_ingestion(self, *, success):
+            pass
+
         def write(self, documents, **kwargs):
             assert "建库批次开始" in caplog.text
             assert "建库流程结束" not in caplog.text

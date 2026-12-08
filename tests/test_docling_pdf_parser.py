@@ -71,7 +71,7 @@ async def test_native_retry_logs_attempts_and_keeps_original_pages(source_pdf, t
     assert [b.info.regions[0].page for b in result.blocks] == [1, 2]
     assert len({b.info.block_id for b in result.blocks}) == 2
     assert all("chunking_max_tokens" not in body for body in uploads)
-    assert store.load_asset(result.source_asset) == source_pdf.read_bytes()
+    assert store.resolve_source_pdf(result.source_pdf).read_bytes() == source_pdf.read_bytes()
     assert len(json.loads(store.load_asset(result.raw_parse_asset))["segments"]) == 2
 
 
@@ -106,7 +106,9 @@ async def test_native_failure_preserves_source_and_cleans_segments(
     with pytest.raises(DoclingParserError):
         await adapter.parse_document(ParseRequest(str(source_pdf)), store=store)
     assert paths and all(not p.exists() for p in paths)
-    assert list((store.root / "assets").glob("*.pdf"))
+    assert source_pdf.is_file()
+    assert store.resolve_source_pdf(store.reference_source_pdf(source_pdf)) == source_pdf
+    assert not list((store.root / "assets").glob("*.pdf"))
     assert not list((store.root / "documents").glob("*.json"))
 
 

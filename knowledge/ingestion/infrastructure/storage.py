@@ -11,6 +11,9 @@ from pathlib import Path
 from typing import Any
 
 from knowledge.contracts import KnowledgeDocument
+from knowledge.foundation.vector_index import (
+    COLLECTION_NAME, FILTER_FIELDS, VECTOR_FORMAT, VECTOR_FORMAT_KEY,
+)
 from knowledge.ingestion.observability import timer
 
 
@@ -60,7 +63,7 @@ class JsonIngestionManifestAdapter:
 
 
 class ChromaVectorWriterAdapter:
-    """初始化 Chroma，并批量写入解析后的文档。"""
+    """只写向量、ID及过滤字段，正文由SQLite保存。"""
 
     def __init__(
         self,
@@ -71,21 +74,27 @@ class ChromaVectorWriterAdapter:
         self._chroma_dir = chroma_dir
         self._embedding_provider = embedding_provider
         self._embeddings: Any | None = None
-        self._vectorstore: Any | None = None
+        self._collection: Any | None = None
 
     def initialize(self) -> None:
-        if self._vectorstore is not None:
+        if self._collection is not None:
             return
 
-        from langchain_chroma import Chroma
+        import chromadb
+        from chromadb.config import Settings
 
         logger.info("[INGESTION] 加载 Runtime 注入的 embedding 模型")
         with timer("T3_model_load"):
             self._embeddings = self._embedding_provider()
-            self._vectorstore = Chroma(
-                persist_directory=self._chroma_dir,
-                embedding_function=self._embeddings,
+            collection = chromadb.PersistentClient(
+                path=self._chroma_dir, settings=Settings(anonymized_telemetry=False),
+            ).get_or_create_collection(
+                COLLECTION_NAME, embedding_function=None,
+                metadata={VECTOR_FORMAT_KEY: VECTOR_FORMAT},
             )
+            if (collection.metadata or {}).get(VECTOR_FORMAT_KEY) != VECTOR_FORMAT:
+                raise ValueError("向量索引格式不匹配，请使用本次建库的独立目录")
+            self._collection = collection
 
     def write(
         self,
@@ -98,7 +107,7 @@ class ChromaVectorWriterAdapter:
             return
         self.initialize()
         assert self._embeddings is not None
-        assert self._vectorstore is not None
+        assert self._collection is not None
 
         batch_meta = {"batch_label": batch_label, "chunk_count": len(documents)}
         texts = [document.content for document in documents]
@@ -107,7 +116,7 @@ class ChromaVectorWriterAdapter:
             vectors = self._embeddings.embed_documents(texts)
         logger.info("[INGESTION] 开始写入向量库 batch=%s chunks=%s", batch_label, len(documents))
         with timer("T4_chroma_write", meta=batch_meta):
-            self._vectorstore._collection.upsert(
+            self._collection.upsert(
                 ids=[
                     document.metadata.chunk_id
                     or document.document_id
@@ -115,9 +124,12 @@ class ChromaVectorWriterAdapter:
                     for index, document in enumerate(documents)
                 ],
                 embeddings=vectors,
-                documents=texts,
                 metadatas=[
-                    document.metadata.to_storage_dict() for document in documents
+                    {"chunk_id": document.metadata.chunk_id or document.document_id
+                     or f"chunk_{global_offset + index}",
+                     **{key: value for key, value in document.metadata.to_storage_dict().items()
+                        if key in FILTER_FIELDS}}
+                    for index, document in enumerate(documents)
                 ],
             )
 
@@ -137,6 +149,30 @@ class CompositeVectorIndexWriter:
         with self._lock:
             for writer in self._writers:
                 writer.initialize()
+
+    def begin_ingestion(self, *, source_root: str) -> None:
+        """先登记构建状态，再允许任一索引写入。"""
+        with self._lock:
+            for writer in self._writers:
+                begin = getattr(writer, "begin_ingestion", None)
+                if begin is not None:
+                    begin(source_root=source_root)
+
+    def finish_ingestion(self, *, success: bool) -> None:
+        with self._lock:
+            for writer in self._writers:
+                finish = getattr(writer, "finish_ingestion", None)
+                if finish is not None:
+                    finish(success=success)
+
+    def complete_pending_ingestion(self, *, source_root: str) -> bool:
+        with self._lock:
+            completed = False
+            for writer in self._writers:
+                complete = getattr(writer, "complete_pending_ingestion", None)
+                if complete is not None:
+                    completed = complete(source_root=source_root) or completed
+            return completed
 
     def write(
         self,
