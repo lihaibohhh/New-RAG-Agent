@@ -128,11 +128,47 @@ class DoclingSettings(_FrozenSettings):
         return value.strip().lower() if isinstance(value, str) else value
 
 
+class DoclingConversionSettings(_FrozenSettings):
+    """建库 Docling 转换进程的任务边界；默认执行完整修复。"""
+
+    mode: Literal["baseline", "both"] = "both"
+    api_key: str = Field(default="", repr=False)
+    max_tasks: int = Field(default=4, ge=1, le=16)
+    retention_seconds: float = Field(default=900, gt=0, allow_inf_nan=False)
+    max_upload_bytes: int = Field(default=50 * 1024 * 1024, ge=1)
+    max_task_seconds: int = Field(default=3600, ge=1, le=3600)
+    compile_torch_models: bool = False
+
+    @classmethod
+    def from_env(cls, source: Mapping[str, str] | None = None) -> DoclingConversionSettings:
+        source = os.environ if source is None else source
+        return cls(
+            api_key=source.get("DOCLING_API_KEY", ""),
+            compile_torch_models=_env_bool(
+                source, "DOCLING_INFERENCE_COMPILE_TORCH_MODELS", False,
+            ),
+        )
+
+
+class FigureVisionSettings(_FrozenSettings):
+    """可连接云端或本地OpenAI兼容视觉服务，默认关闭。"""
+
+    enabled: bool = False
+    base_url: str = Field(default="https://api.deepseek.com", min_length=1)
+    model: str = Field(default="deepseek-flash", min_length=1)
+    api_key: str = Field(default="", repr=False)
+    timeout: float = Field(default=60, gt=0, allow_inf_nan=False)
+    max_tokens: int = Field(default=1024, ge=128, le=8192)
+    max_figures_per_document: int = Field(default=6, ge=1, le=100)
+    thinking_mode: Literal["provider_default", "disabled"] = "provider_default"
+
+
 class IngestionSettings(_FrozenSettings):
     """文档解析与增量建库的全部参数。"""
 
     batch: IngestionBatchSettings = Field(default_factory=IngestionBatchSettings)
     docling: DoclingSettings = Field(default_factory=DoclingSettings)
+    figure_vision: FigureVisionSettings = Field(default_factory=FigureVisionSettings)
     hash_record_path: str = Field(
         default="./chroma_db/file_hashes.json",
         min_length=1,
@@ -373,6 +409,16 @@ class KnowledgeSettings(_FrozenSettings):
                     source,
                     "HASH_RECORD_PATH",
                     "./chroma_db/file_hashes.json",
+                ),
+                figure_vision=FigureVisionSettings(
+                    enabled=_env(source, "INGESTION_VISION_ENABLED", False),
+                    base_url=source.get("INGESTION_VISION_BASE_URL", "https://api.deepseek.com"),
+                    model=source.get("INGESTION_VISION_MODEL", "deepseek-flash"),
+                    api_key=source.get("INGESTION_VISION_API_KEY", ""),
+                    timeout=_env(source, "INGESTION_VISION_TIMEOUT", 60.0),
+                    max_tokens=_env(source, "INGESTION_VISION_MAX_TOKENS", 1024),
+                    max_figures_per_document=_env(source, "INGESTION_VISION_MAX_FIGURES", 6),
+                    thinking_mode=source.get("INGESTION_VISION_THINKING_MODE", "provider_default"),
                 ),
                 evidence_store_path=_env_path(
                     source,

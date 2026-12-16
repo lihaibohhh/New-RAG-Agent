@@ -250,49 +250,35 @@ services:
     restart: "no"
 
   # ==========================================
-  # 部队 6：离线建库服务 - Docling 文档解析
+  # 部队 6：建库模块拥有的 Docling 转换进程（含结构修复）
   # 仅在显式启用 ingestion profile 时启动，不参与日常在线查询。
   # ==========================================
   docling:
     image: ghcr.io/docling-project/docling-serve-cu128:v1.30.0
+    entrypoint: ["/opt/app-root/bin/python3"]
+    command: ["-m", "uvicorn", "knowledge.server:create_docling_app", "--factory", "--host", "0.0.0.0", "--port", "5001", "--workers", "1"]
     gpus: all
     profiles:
       - ingestion
     ports:
       - "127.0.0.1:5001:5001"
     environment:
+      PYTHONPATH: /workspace:/opt/app-root/lib/python3.12/site-packages
+      PYTHONDONTWRITEBYTECODE: "1"
+      DOCLING_API_KEY: ${DOCLING_API_KEY:-}
       DOCLING_DEVICE: cuda
       HF_ENDPOINT: ${HF_ENDPOINT:-https://huggingface.co}
       HF_HOME: /app/data/model_cache/huggingface
 
-      # 单 Web 进程和单解析 Worker，避免重复加载模型占满内存。
-      UVICORN_WORKERS: "1"
-      DOCLING_SERVE_ENG_KIND: local
-      DOCLING_SERVE_ENG_LOC_NUM_WORKERS: "1"
-      # 只缓存一个模型转换器，并缩小页批次，降低连续处理研报时的内存峰值。
-      DOCLING_SERVE_OPTIONS_CACHE_SIZE: "1"
-      DOCLING_PERF_PAGE_BATCH_SIZE: "8"
-      DOCLING_PERF_ELEMENTS_BATCH_SIZE: "16"
-      # 图片型研报容易在 OCR/版面/表格阶段出现瞬时峰值；三阶段均按单页推理。
-      DOCLING_SERVE_OCR_BATCH_SIZE: "8"
-      DOCLING_SERVE_LAYOUT_BATCH_SIZE: "8"
-      DOCLING_SERVE_TABLE_BATCH_SIZE: "8"
-
-      # 同步请求最多等待 10 分钟；单文档最多运行 1 小时。
-      DOCLING_SERVE_MAX_SYNC_WAIT: "600"
-      DOCLING_SERVE_MAX_DOCUMENT_TIMEOUT: "3600"
-
-      # 为本地环境设置输入保护上限：500 页、500 MiB。
-      DOCLING_SERVE_MAX_NUM_PAGES: "500"
-      DOCLING_SERVE_MAX_FILE_SIZE: "524288000"
-
-      # 控制 CPU 并行度，并在服务启动时加载默认模型。
+      # HTTP 进程不加载模型；任务串行使用独立子进程，结束或超时即释放模型。
       DOCLING_NUM_THREADS: "8"
       OMP_NUM_THREADS: "8"
-      DOCLING_SERVE_LOAD_MODELS_AT_BOOT: "true"
+      # 短页段独立进程不摊薄 Torch 编译开销，默认直接推理。
+      DOCLING_INFERENCE_COMPILE_TORCH_MODELS: ${DOCLING_INFERENCE_COMPILE_TORCH_MODELS:-false}
 
     volumes:
-      # 持久化 HybridChunker Tokenizer，与 Knowledge Service 共用模型缓存。
+      # 转换实现统一来自建库模块，不再部署独立修复项目。
+      - ./knowledge:/workspace/knowledge:ro
       - ./data/model_cache:/app/data/model_cache
 
     cpus: "8.0"
@@ -304,7 +290,7 @@ services:
         - CMD
         - python
         - -c
-        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5001/ready', timeout=5)"
+        - "import os, urllib.request; urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:5001/ready', headers={'X-Api-Key': os.environ.get('DOCLING_API_KEY', '')}), timeout=5)"
       interval: 15s
       timeout: 10s
       retries: 20

@@ -13,6 +13,9 @@ from .contracts import (
     BlockInfo,
     DocumentValidationError,
     FigureBlock,
+    FigureContextLink,
+    FigureContextView,
+    FigureVision,
     OcrSpan,
     ParsedDocument,
     RelatedContext,
@@ -192,7 +195,8 @@ def _decode_document(data: dict) -> ParsedDocument:
             block = TextBlock(info, item["text"])
         else:
             context = RelatedContext(
-                tuple(item["context"]["text_ids"]), tuple(item["context"]["title_ids"])
+                tuple(item["context"]["text_ids"]), tuple(item["context"]["title_ids"]),
+                tuple(item["context"].get("layout_ids", ())),
             )
             if item["kind"] == "table":
                 cells = tuple(
@@ -217,7 +221,19 @@ def _decode_document(data: dict) -> ParsedDocument:
                     )
                     for span in item["ocr_spans"]
                 )
-                block = FigureBlock(info, _asset(item["asset"]), spans, context)
+                vision = item.get("vision")
+                annotation = FigureVision(
+                    **{**vision, "uncertainties": tuple(vision["uncertainties"]),
+                       "response_asset": _asset(vision["response_asset"])},
+                ) if vision is not None else None
+                view = item.get("context_view")
+                context_view = FigureContextView(
+                    _asset(view["asset"]), _regions([view["region"]])[0], tuple(view["text_ids"]),
+                    tuple(view.get("boundary_text_ids", ())),
+                ) if view else None
+                block = FigureBlock(info, _asset(item["asset"]), spans, context, annotation,
+                                    tuple(FigureContextLink(**link) for link in item.get("context_links", ())),
+                                    context_view)
             else:
                 raise DocumentValidationError("未知的保存文档块类型")
         blocks.append(block)

@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 
 from knowledge.ingestion.contracts import ParseResult, ParsedChunk
 
-from .contracts import ProcessingResult
+from .contracts import FigureBlock, ProcessingResult
 from .adjacency import unit_links
 
 
@@ -31,15 +32,26 @@ def to_parse_result(result: ProcessingResult) -> ParseResult:
             "context_title_ids_json": json.dumps(
                 unit.context.title_ids, ensure_ascii=False
             ),
+            "context_layout_ids_json": json.dumps(unit.context.layout_ids, ensure_ascii=False),
             "context_source_pages_json": json.dumps(unit.context_source_pages),
             "asset_ids_json": json.dumps(unit.asset_ids, ensure_ascii=False),
             "entry_role": unit.purpose,
             "role": unit.role,
-            # 旧邻接逻辑尚不了解原始Block边界，先禁止据此猜测正文邻接。
+            # 统一由完整Block序列生成关系，禁止后续按剩余Chunk猜测邻接。
             "reading_order_reliable": False,
             **links[unit.unit_id],
         }
         owners = [by_id[i].info for i in unit.block_ids]
+        visual = [by_id[i].vision for i in unit.block_ids
+                  if isinstance(by_id[i], FigureBlock) and by_id[i].vision is not None]
+        if visual:
+            metadata.update(vision_enhanced=True, vision_generated=unit.content.startswith("【视觉模型生成"),
+                            vision_model=visual[0].model,
+                            vision_prompt_version=visual[0].prompt_version)
+        context_links = [asdict(link) for i in unit.block_ids if isinstance(by_id[i], FigureBlock)
+                         for link in by_id[i].context_links]
+        if context_links:
+            metadata["figure_context_links_json"] = json.dumps(context_links, ensure_ascii=False)
         metadata["quality_state"] = "uncertain" if any(i.quality_state == "uncertain" for i in owners) else "usable"
         metadata["quality_reasons_json"] = json.dumps(
             tuple(dict.fromkeys(reason for i in owners for reason in i.quality_reasons)), ensure_ascii=False,

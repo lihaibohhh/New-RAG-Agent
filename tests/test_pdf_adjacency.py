@@ -1,5 +1,6 @@
 """结构化PDF的邻接、原始边界和入库引用回归。"""
 from dataclasses import replace
+import json
 
 import pytest
 
@@ -41,7 +42,7 @@ def test_neighbors_cross_pages_but_never_skip_tables():
     assert "next_chunk_id" not in b.metadata and "previous_chunk_id" not in c.metadata
     assert c.metadata["next_chunk_id"] == d.chunk_id
     assert d.metadata["previous_chunk_id"] == c.chunk_id
-    assert all(item.metadata["adjacency_version"] == 2 for item in annotated.chunks)
+    assert all(item.metadata["adjacency_version"] == 3 for item in annotated.chunks)
     assert annotate_pdf_adjacency(annotated) == annotated
     assert "sequence_index" not in original.chunks[0].metadata
 
@@ -86,6 +87,40 @@ def test_old_chunk_order_does_not_recreate_neighbor_links():
     assert "previous_chunk_id" not in result.chunks[1].metadata
 
 
+def test_merged_heading_stops_previous_section_but_keeps_its_own_continuation():
+    heading = TextBlock(replace(info("h", 2), role="heading"), "第二节 业务展望")
+    result = parsed(text("a"), heading, text("b", 2), text("c", 3))
+    a, merged, c = result.chunks
+    assert json.loads(merged.metadata["block_ids_json"]) == ["h", "b"]
+    assert "next_chunk_id" not in a.metadata
+    assert "previous_chunk_id" not in merged.metadata
+    assert merged.metadata["section_id"] == c.metadata["section_id"] == "h"
+    assert merged.metadata["next_chunk_id"] == c.chunk_id
+
+
+@pytest.mark.parametrize("reliable", [True, False])
+def test_only_reliable_text_furniture_may_be_crossed(reliable):
+    footer = TextBlock(replace(info("footer", reliable=reliable), role="furniture"), "页脚")
+    header = TextBlock(replace(info("header", 2, reliable=reliable), role="furniture"), "页眉")
+    result = parsed(text("a"), footer, header, text("b", 2))
+    a, b = result.chunks
+    assert (a.metadata.get("next_chunk_id") == b.chunk_id) is reliable
+
+
+def test_image_furniture_is_not_skipped_as_a_text_margin():
+    result = parsed(text("a"), FigureBlock(replace(info("logo"), role="furniture")), text("b", 2))
+    assert all("next_chunk_id" not in c.metadata and "previous_chunk_id" not in c.metadata
+               for c in result.chunks)
+
+
+def test_version_two_links_are_not_trusted_after_boundary_fix():
+    result = annotate_pdf_adjacency(ParseResult("report.pdf", "test", (
+        raw_chunk(next_chunk_id="b", adjacency_version=2, adjacent_table_block_ids_json='["t"]'),
+    )))
+    assert "next_chunk_id" not in result.chunks[0].metadata
+    assert "adjacent_table_block_ids_json" not in result.chunks[0].metadata
+
+
 @pytest.mark.asyncio
 async def test_chunk_store_preserves_structured_adjacency(tmp_path):
     result = parsed(text("a"), text("b", 2))
@@ -97,4 +132,4 @@ async def test_chunk_store_preserves_structured_adjacency(tmp_path):
     stored = {c.chunk_id: c for c in await store.list_chunks()}
     assert stored[a.chunk_id].metadata["next_chunk_id"] == b.chunk_id
     assert stored[b.chunk_id].metadata["previous_chunk_id"] == a.chunk_id
-    assert stored[a.chunk_id].metadata["adjacency_version"] == 2
+    assert stored[a.chunk_id].metadata["adjacency_version"] == 3

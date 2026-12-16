@@ -46,7 +46,7 @@ Local在表格检测前判别，Docling在原生适配时判别；纯目录输�
 ### PDF 建库实验入口（供 Codex 继续工作）
 
 原始证据与检索单元框架已迁入建库独立包
-[`knowledge/ingestion/document_processing/`](../knowledge/ingestion/document_processing/README.md)。
+[`knowledge/ingestion/`](../knowledge/ingestion/README.md)。
 输入`ParsedDocument`包含`TextBlock/TableBlock/FigureBlock`，处理后生成`RetrievalUnit`，
 并可桥接现有`ParsedChunk`契约；提供显式目录的文档JSON与资产保存/读取。
 对应测试为[`tests/test_pdf_raw_evidence.py`](../tests/test_pdf_raw_evidence.py)和

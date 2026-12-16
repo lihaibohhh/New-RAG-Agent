@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from knowledge.ingestion.parsing import DocumentParsingService
 from knowledge.ingestion.document_processing import DocumentProcessor, JsonDocumentStore
-from knowledge.settings import IngestionSettings
+from knowledge.settings import DoclingConversionSettings, IngestionSettings
 from knowledge.ingestion.infrastructure.parsing.docling_pdf import (
     DoclingPreflightAdapter,
     DoclingServiceAdapter,
 )
 from knowledge.ingestion.infrastructure.parsing.local_pdf import LocalPdfParserAdapter
+from knowledge.ingestion.infrastructure.parsing.figure_vision import FigureVisionEnricher
+from knowledge.ingestion.infrastructure.parsing.figure_context import enrich_figure_context
 from knowledge.ingestion.infrastructure.parsing.tokenization import TokenizerTokenCounter
 from knowledge.ingestion.infrastructure.parsing.other_documents import (
     OtherDocumentParserAdapter,
@@ -25,6 +27,9 @@ from knowledge.ingestion.infrastructure.storage import (
 )
 from knowledge.ingestion.pdf_routing import PdfParserRouter
 from knowledge.ingestion.service import IngestionPipeline
+
+if TYPE_CHECKING:
+    from knowledge.ingestion.conversion import ConversionRunner, DoclingConversion
 
 
 class LocalIngestionService(IngestionPipeline):
@@ -103,6 +108,8 @@ class LocalIngestionService(IngestionPipeline):
             pdf_parser=pdf_parser,
             other_parser=OtherDocumentParserAdapter(),
             document_store=JsonDocumentStore(config.evidence_store_path, source_root=source_root),
+            figure_enricher=FigureVisionEnricher(config.figure_vision).enrich if config.figure_vision.enabled else None,
+            context_enricher=enrich_figure_context,
             processor=DocumentProcessor(
                 count_tokens=TokenizerTokenCounter(
                     docling_config.chunking_tokenizer,
@@ -116,4 +123,13 @@ class LocalIngestionService(IngestionPipeline):
         """建库资源均由共享资源或单次调用管理，无独立句柄需关闭。"""
 
 
-__all__ = ["LocalIngestionService"]
+def create_docling_conversion(
+    config: DoclingConversionSettings, *, runner: ConversionRunner | None = None,
+) -> DoclingConversion:
+    """转换进程的组合入口；不创建 RAG、向量库或 Agent 资源。"""
+    from knowledge.ingestion.conversion import DoclingConversion
+
+    return DoclingConversion(config, runner=runner)
+
+
+__all__ = ["LocalIngestionService", "create_docling_conversion"]

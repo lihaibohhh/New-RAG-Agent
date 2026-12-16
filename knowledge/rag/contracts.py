@@ -84,6 +84,13 @@ class RerankerPort(Protocol):
     async def warmup(self) -> None: ...
 
 
+class TitleEvidenceResolverPort(Protocol):
+    async def resolve(
+        self, query: str, documents: list[KnowledgeDocument], *, top_k: int,
+        filters: dict[str, Any] | None = None,
+    ) -> list[KnowledgeDocument]: ...
+
+
 class WarmupServicePort(Protocol):
     async def warmup(self) -> WarmupStatus: ...
 

@@ -245,6 +245,31 @@ def test_oversized_row_keeps_raw_cells_and_reports_missing_row_entry():
     assert result.document.blocks[0].cells == source.cells
 
 
+def test_long_merged_category_retains_all_row_entries_without_rewriting_parent():
+    source = TableBlock(info("table"), 13, 2, (
+        TableCell(0, 1, 0, 1, "类别", column_header=True),
+        TableCell(0, 1, 1, 2, "数值", column_header=True),
+        TableCell(1, 13, 0, 1, "同一主体"),
+        *(TableCell(row, row + 1, 1, 2, f"指标{row}") for row in range(1, 13)),
+    ))
+    result = processor(180).process(document(source))
+    rows = [unit for unit in result.units if unit.purpose == "table_rows"]
+    covered = {row for unit in rows for row in range(*unit.row_range)}
+    assert covered == set(range(1, 13))
+    assert all("同一主体" in unit.content and len(unit.content) <= 180 for unit in rows)
+    assert all(f"指标{row}" in "\n".join(unit.content for unit in rows) for row in range(1, 13))
+    assert result.document.blocks[0].cells == source.cells
+
+
+def test_sparse_oversized_span_keeps_one_diagnostic_without_expanding_empty_rows():
+    source = TableBlock(info("table"), 1000000000, 1,
+                        (TableCell(0, 1000000000, 0, 1, "超长内容" * 100),))
+    result = processor(80).process(document(source))
+    assert [unit.purpose for unit in result.units] == ["table_overview"]
+    assert sum(issue.code == "table_row_not_indexed" for issue in result.issues) == 1
+    assert result.document.blocks[0].cells == source.cells
+
+
 def test_missing_header_is_not_inferred_from_first_row():
     result = processor().process(
         document(TableBlock(info("table"), 1, 1, (TableCell(0, 1, 0, 1, "金额"),)))

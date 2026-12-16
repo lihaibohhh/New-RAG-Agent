@@ -358,6 +358,21 @@ def bound_tool_payload(content: str, max_chars: int) -> str:
     data = payload.get("data")
     if not isinstance(data, dict):
         return json.dumps(payload, ensure_ascii=False)
+    if meta.get("result_kind")=="evidence_catalog":
+        original=data.get("items",[])
+        kept=[]
+        used=0
+        for item in original if isinstance(original,list) else []:
+            size=len(json.dumps(item,ensure_ascii=False))
+            if used+size>max_chars:
+                break
+            kept.append(item)
+            used+=size
+        data["items"]=kept
+        meta.update(total_items=len(original),visible_items=len(kept),truncated=len(kept)<len(original))
+        if meta["truncated"]:
+            data["note"]="页内目录因预算截断；未显示不代表不存在，不得猜测未显示的图表。"
+        return json.dumps(payload,ensure_ascii=False)
     if is_retrieval_payload(payload):
         return bound_retrieval_payload(payload, max_chars)
     results = data.get("results")
@@ -657,6 +672,10 @@ async def _execute_tool_calls(
 
 def _normalized_query(tool_call: Any) -> str:
     args = tool_call.get("args", {}) if isinstance(tool_call, dict) else {}
+    if isinstance(args,dict) and args.get("anchor_chunk_id") is not None:
+        return "evidence_read:"+json.dumps([args.get("anchor_chunk_id"),args.get("action","list"),
+            args.get("block_id"),args.get("query",""),args.get("row_query",""),
+            args.get("row_start",0),args.get("row_end")],ensure_ascii=True,separators=(",",":"))
     if isinstance(args, dict) and args.get("table_chunk_id") is not None:
         # 行范围是读表操作的一部分；不同页可续读，相同范围仍受重复拦截。
         return "table_read:" + json.dumps(
@@ -683,7 +702,7 @@ def _previous_tool_queries(messages: list[AnyMessage]) -> set[tuple[str, str]]:
         query = str(payload.get("query") or "") if payload else ""
         normalized = " ".join(query.casefold().split())
         call = calls.get(message.tool_call_id)
-        if call and isinstance(call.get("args"), dict) and call["args"].get("table_chunk_id") is not None:
+        if call and isinstance(call.get("args"), dict) and any(call["args"].get(k) is not None for k in ("table_chunk_id","anchor_chunk_id")):
             normalized = _normalized_query(call)
         if normalized:
             seen.add((getattr(message, "name", "") or "", normalized))

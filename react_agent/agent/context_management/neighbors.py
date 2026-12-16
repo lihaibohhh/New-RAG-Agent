@@ -10,6 +10,7 @@ from langchain_core.messages import ToolMessage
 
 from agent_tools.contracts.results import decode_tool_result
 from agent_tools.contracts.table_evidence import table_evidence_item
+from knowledge.contracts import StoredChunk
 from react_agent.agent.contracts.dependencies import AgentDependencies, ToolCapability
 from react_agent.agent.contracts.state import State
 from react_agent.agent.context_management.segmentation import segment_current_turn
@@ -20,13 +21,48 @@ logger = logging.getLogger(__name__)
 # 初版只自动补充能完整展示的短表；来源与提示文字也计入单表预算。
 _AUTO_TABLE_MAX_CHARS = 1200
 _AUTO_TABLE_MAX_COUNT = 2
+_AUTO_TEXT_MAX_COUNT = 6
+_AUTO_CONTEXT_MAX_CHARS = 16000
+
+
+def _pages(chunk: StoredChunk) -> tuple[int, ...]:
+    return chunk.metadata.source_pages or (
+        (chunk.metadata.source_page,) if chunk.metadata.source_page is not None else ()
+    )
+
+
+def _eligible(chunk: StoredChunk) -> bool:
+    metadata = chunk.metadata
+    return bool(
+        metadata.doc_type == "text" and metadata.get("document_id")
+        and metadata.get("adjacency_version") == 3 and metadata.get("section_id")
+        and metadata.get("quality_state") == "usable"
+        and metadata.get("role") not in {"heading", "caption", "toc", "furniture"}
+        and _pages(chunk) and chunk.content.strip()
+    )
+
+
+def _valid_neighbor(anchor: StoredChunk, neighbor: StoredChunk, role: str) -> bool:
+    if not _eligible(neighbor):
+        return False
+    if any(anchor.metadata.get(key) != neighbor.metadata.get(key)
+           for key in ("document_id", "section_id")):
+        return False
+    if anchor.metadata.source_file != neighbor.metadata.source_file:
+        return False
+    reverse = "next_chunk_id" if role == "previous" else "previous_chunk_id"
+    if neighbor.metadata.get(reverse) != anchor.chunk_id:
+        return False
+    left, right = (neighbor, anchor) if role == "previous" else (anchor, neighbor)
+    return 0 <= min(_pages(right)) - max(_pages(left)) <= 1
 
 
 async def expand_neighbor_context(
     state: State, dependencies: AgentDependencies
 ) -> State:
-    """临时补充最多六个正文、两张完整短表；长表和读取失败时跳过。"""
-    reader = dependencies.chunk_reader
+    """当前轮共享六个正文、两张完整短表及字符额度；只读取可靠的一跳关系。"""
+    enabled = dependencies.config.enable_neighbor_context
+    reader = dependencies.chunk_reader if enabled else None
     messages = list(state.messages)
     start = len(segment_current_turn(messages).completed)
     names = dependencies.tool_names_for(ToolCapability.KNOWLEDGE_RETRIEVAL)
@@ -41,6 +77,9 @@ async def expand_neighbor_context(
                     )
             except (TypeError, ValueError):
                 continue
+    seen_turn = set(anchor_ids)
+    table_keys_turn: set[tuple[str, str]] = set()
+    text_count = table_count = extra_chars = 0
     for index in range(start, len(messages)):
         message = messages[index]
         if not isinstance(message, ToolMessage) or message.name not in names:
@@ -58,11 +97,12 @@ async def expand_neighbor_context(
             if not anchors or len(anchors) > 100:
                 continue
             stored = {item.chunk_id: item for item in await reader(list(anchors))}
-            seen = set(anchor_ids)
+            seen = set(seen_turn)
             candidates: dict[str, list[tuple[str, str]]] = {}
             for anchor_id in anchors:
                 anchor = stored.get(anchor_id)
-                if anchor is None or anchor.metadata.doc_type != "text":
+                if (anchor is None or not _eligible(anchor)
+                        or anchor.metadata.source_file != anchors[anchor_id].source_file):
                     continue
                 for key, role in (
                     ("previous_chunk_id", "previous"),
@@ -92,40 +132,41 @@ async def expand_neighbor_context(
                 valid = [
                     (anchor_id, role)
                     for anchor_id, role in relations
-                    if neighbor.metadata.source_file
-                    == stored[anchor_id].metadata.source_file
-                    == anchors[anchor_id].source_file
+                    if _valid_neighbor(stored[anchor_id], neighbor, role)
                 ]
                 if not valid:
                     continue
                 anchor_id, role = valid[0]
-                additions.append(
-                    {
-                        "chunk_id": neighbor_id,
-                        "source": neighbor.metadata.source_file,
-                        "page": neighbor.metadata.source_page,
-                        "source_pages": list(neighbor.metadata.source_pages),
-                        "content": f"[相邻{'上文' if role == 'previous' else '下文'}，关联命中 {anchor_id}]\n{neighbor.content}",
-                        "role": "neighbor",
-                        "position": role,
-                        "anchor_chunk_id": anchor_id,
-                    }
-                )
+                addition = {
+                    "chunk_id": neighbor_id,
+                    "source": neighbor.metadata.source_file,
+                    "page": neighbor.metadata.source_page,
+                    "source_pages": list(neighbor.metadata.source_pages),
+                    "content": f"[相邻{'上文' if role == 'previous' else '下文'}，关联命中 {anchor_id}]\n{neighbor.content}",
+                    "role": "neighbor",
+                    "position": role,
+                    "anchor_chunk_id": anchor_id,
+                }
+                if (text_count + len(additions) >= _AUTO_TEXT_MAX_COUNT
+                        or extra_chars + sum(len(a["content"]) for a in additions)
+                        + len(addition["content"]) > _AUTO_CONTEXT_MAX_CHARS):
+                    continue
+                additions.append(addition)
                 seen.add(neighbor_id)
-                if len(additions) == 6:
-                    break
             table_reader = dependencies.table_reader
             if table_reader is not None:
                 sources = [(item, identifier) for identifier, item in stored.items()
                            if identifier in anchors
+                           and _eligible(item)
                            and item.metadata.source_file == anchors[identifier].source_file]
                 sources.extend(
                     (neighbors[item["chunk_id"]], item["anchor_chunk_id"])
                     for item in additions
                 )
-                table_keys = set()
+                table_keys = set(table_keys_turn)
+                added_tables = 0
                 for source, attachment_id in sources:
-                    if len(table_keys) >= _AUTO_TABLE_MAX_COUNT:
+                    if table_count + added_tables >= _AUTO_TABLE_MAX_COUNT:
                         break
                     if source.metadata.doc_type != "text" or not source.metadata.get("adjacent_table_block_ids_json"):
                         continue
@@ -135,9 +176,14 @@ async def expand_neighbor_context(
                         )
                         for table in tables:
                             key = (table.document_id, table.table_block_id)
-                            if key in table_keys or len(table_keys) >= _AUTO_TABLE_MAX_COUNT:
+                            if key in table_keys or table_count + added_tables >= _AUTO_TABLE_MAX_COUNT:
                                 continue
                             if table.source_file != source.metadata.source_file:
+                                continue
+                            if (table.document_id != source.metadata.get("document_id")
+                                    or table.anchor_chunk_id != source.chunk_id
+                                    or set(table.source_pages) != set(_pages(source))
+                                    or not _referenced_table(source, table.table_block_id)):
                                 continue
                             # 始终从头试读一次，部分行及续读提示不自动送入模型。
                             if (table.truncated or table.next_row_start is not None
@@ -147,9 +193,13 @@ async def expand_neighbor_context(
                             addition = table_evidence_item(table)
                             if len(addition["content"]) > _AUTO_TABLE_MAX_CHARS:
                                 continue
+                            if (extra_chars + sum(len(a["content"]) for a in additions)
+                                    + len(addition["content"]) > _AUTO_CONTEXT_MAX_CHARS):
+                                continue
                             addition["attachment_anchor_id"] = attachment_id
                             additions.append(addition)
                             table_keys.add(key)
+                            added_tables += 1
                     except Exception as exc:
                         logger.warning("表格补充读取失败，保留原始结果：%s", type(exc).__name__)
             if not additions:
@@ -181,9 +231,25 @@ async def expand_neighbor_context(
             messages[index] = message.model_copy(
                 update={"content": json.dumps(payload, ensure_ascii=False)}
             )
+            seen_turn.update(item["chunk_id"] for item in additions)
+            for item in additions:
+                if item.get("supplement_kind") == "table":
+                    table_count += 1
+                    table_keys_turn.add((item["document_id"], item["table_block_id"]))
+                else:
+                    text_count += 1
+                extra_chars += len(item["content"])
         except Exception as exc:
             logger.warning("邻居读取失败，沿用 Top-K：%s", type(exc).__name__)
     return replace(state, messages=_deduplicate_current_rag(messages, start, names))
+
+
+def _referenced_table(source: StoredChunk, table_id: str) -> bool:
+    try:
+        references = json.loads(source.metadata.get("adjacent_table_block_ids_json", "[]"))
+    except (TypeError, ValueError):
+        return False
+    return isinstance(references, list) and table_id in references
 
 
 def _deduplicate_current_rag(messages: list, start: int, names: frozenset[str]) -> list:

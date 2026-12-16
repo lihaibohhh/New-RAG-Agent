@@ -108,6 +108,11 @@ def test_ingestion_owns_internal_contracts_and_adapters() -> None:
     }
     assert parsing_modules == {
         "docling_pdf.py",
+        "docling_converter.py",
+        "docling_repairs.py",
+        "docling_worker.py",
+        "figure_context.py",
+        "figure_vision.py",
         "local_pdf.py",
         "other_documents.py",
         "docling_document.py",

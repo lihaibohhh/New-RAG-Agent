@@ -191,7 +191,7 @@ async def test_evidence_exists_before_tokenization_and_ids_survive_sqlite(tmp_pa
         raw = store.load(item.metadata["document_id"])
         assert json.loads(item.metadata["block_ids_json"]) == [raw.blocks[0].info.block_id]
         assert item.metadata.source.source_page == 1
-        assert item.metadata["adjacency_version"] == 2
+        assert item.metadata["adjacency_version"] == 3
         if index + 1 < len(stored):
             assert item.metadata["next_chunk_id"] == stored[index + 1].chunk_id
         else:

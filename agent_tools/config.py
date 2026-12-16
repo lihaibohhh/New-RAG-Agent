@@ -81,15 +81,39 @@ class SqlToolConfig(BaseModel):
         return self
 
 
+class FigureReaderConfig(BaseModel):
+    """按问题看图的独立适配器配置，不复用建库开关。"""
+
+    enabled: bool = False
+    base_url: str = Field(default="https://api.deepseek.com",min_length=1)
+    model: str = Field(default="deepseek-flash",min_length=1)
+    api_key: str = Field(default="",repr=False)
+    timeout: float = Field(default=60,gt=0,le=120)
+    max_tokens: int = Field(default=1200,ge=128,le=2048)
+    thinking_mode: Literal["provider_default","disabled"] = "disabled"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _load_from_env(cls,values):
+        payload=dict(values or {})
+        for field in cls.model_fields:
+            value=os.getenv("FIGURE_READER_"+field.upper(),"").strip()
+            if value:
+                payload[field]=value
+        return payload
+
+
 class AgentToolsConfig(BaseModel):
     rag: RagToolConfig = Field(default_factory=RagToolConfig)
     excel: ExcelToolConfig = Field(default_factory=ExcelToolConfig)
     search: SearchToolConfig = Field(default_factory=SearchToolConfig)
     sql_store: SqlToolConfig = Field(default_factory=SqlToolConfig)
+    figure_reader: FigureReaderConfig = Field(default_factory=FigureReaderConfig)
 
 
 __all__ = [
     "AgentToolsConfig",
+    "FigureReaderConfig",
     "ExcelToolConfig",
     "RagToolConfig",
     "SearchToolConfig",

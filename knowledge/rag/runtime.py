@@ -15,6 +15,8 @@ from knowledge.contracts import (
     RetrievalResult,
     StoredChunk,
     TableEvidence,
+    FigureEvidence,
+    PageEvidence,
     WarmupStatus,
 )
 from knowledge.rag.application import RetrievalApplicationService
@@ -29,6 +31,7 @@ from knowledge.foundation.chunk_store import SQLiteChunkStoreAdapter
 from knowledge.rag.infrastructure.chroma import ChromaKnowledgeBaseAdapter
 from knowledge.rag.infrastructure.corpus import (
     ChunkCorpusAdapter,
+    TitleEvidenceResolver,
 )
 from knowledge.rag.infrastructure.redis import RedisClientManager
 from knowledge.rag.infrastructure.reranker import RerankerProviderAdapter
@@ -332,6 +335,8 @@ class LocalRagService(RetrievalApplicationService):
             TableEvidenceReader(corpus=self._chunk_corpus, root=evidence_store_path)
             if evidence_store_path else None
         )
+        from knowledge.rag.infrastructure.page_evidence import PageEvidenceReader
+        self._page_evidence = PageEvidenceReader(corpus=self._chunk_corpus,root=evidence_store_path) if evidence_store_path else None
         self._vector_retriever = ChromaCandidateRetriever(
             chroma_dir=chroma_dir,
             top_k=10,
@@ -362,6 +367,7 @@ class LocalRagService(RetrievalApplicationService):
             rerank_top_n=profile.rerank_top_n,
             reranker_batch_size=profile.reranker_batch_size,
             device=profile.device,
+            title_evidence_resolver=TitleEvidenceResolver(store=chunk_store),
         )
         self._operations = RagWarmupManager(lambda: self)
         self._knowledge_base = ChromaKnowledgeBaseAdapter(chroma_dir=chroma_dir)
@@ -453,13 +459,21 @@ class LocalRagService(RetrievalApplicationService):
     async def read_table_evidence(
         self, anchor_chunk_id: str, *, table_block_id: str | None = None,
         row_start: int = 0, row_end: int | None = None, max_chars: int = 4000,
+        page_scope: bool = False, row_query: str = "",
     ) -> tuple[TableEvidence, ...]:
         if self._table_evidence is None:
             return ()
         return await self._table_evidence.read(
             anchor_chunk_id, table_block_id=table_block_id,
             row_start=row_start, row_end=row_end, max_chars=max_chars,
+            page_scope=page_scope, row_query=row_query,
         )
+
+    async def list_page_evidence(self, anchor_chunk_id: str) -> tuple[PageEvidence,...]:
+        return await self._page_evidence.list(anchor_chunk_id) if self._page_evidence else ()
+
+    async def read_figure_evidence(self, anchor_chunk_id: str, figure_block_id: str) -> FigureEvidence | None:
+        return await self._page_evidence.figure(anchor_chunk_id,figure_block_id) if self._page_evidence else None
 
     def read_chunks_sync(
         self,

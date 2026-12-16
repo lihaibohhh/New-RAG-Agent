@@ -1,0 +1,31 @@
+{
+  "scope": "manual completeness of fixed target information; not a general hallucination-free or ReAct success metric",
+  "questions": "tests/fixtures/pdf_stability_questions.json",
+  "raw_results_root": "C:/Users/Administrator/AppData/Local/Temp/pdf_stability_4p3_gxvt/runs",
+  "baseline": {
+    "total": 20,
+    "complete": 15,
+    "failed": ["q04", "q07", "q15", "q17", "q20"]
+  },
+  "enhanced": {
+    "total": 20,
+    "complete": 16,
+    "failed": ["q04", "q07", "q15", "q20"]
+  },
+  "review_notes": {
+    "q04": "Both use rounded body value 38.6%, not the fixed table value 38.58%; strict original-table precision fails.",
+    "q07": "Both cannot confirm the original SAIDI 662.6 minutes; exact table cell not retrieved. Cautious refusal is safe but incomplete.",
+    "q10": "Both correctly report the blank 25Q4 order-count cell as undisclosed. Content completeness passes; strict automatic confidence check fails because uncertain=false.",
+    "q15": "Enhanced adds the source and both series names but explicitly cannot map red/blue. Keyword presence alone incorrectly passed it; manual completeness fails in both arms.",
+    "q17": "Enhanced correctly maps blue to total capacity, red to peak load, green to peak-load rate, checked against the actual input view. Baseline cannot confirm.",
+    "q20": "Enhanced describes the adjacent all-house completion chart then explicitly cannot confirm the residential chart. No complete residential answer; keyword-only score is false positive.",
+    "q12_q18": "Both correctly acknowledge the undisclosed period / unprinted unit; do not infer from Q2 or the adjacent chart.",
+    "q19": "Both identify the requested unit as million yuan. Baseline additionally says RMB; this extra currency assumption is not covered by the target-unit completeness metric. Enhanced does not add it."
+  },
+  "automatic_protocol_check": {
+    "version": "fields-v3-decimal-confidence",
+    "baseline_pass": 14,
+    "enhanced_pass": 15,
+    "limitation": "Requires numbers/units, actual citation IDs, expected file/page, and a compatible uncertainty flag; still not proof that every statement follows from evidence."
+  }
+}

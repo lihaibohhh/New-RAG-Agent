@@ -9,18 +9,24 @@ from pathlib import Path, PureWindowsPath
 from typing import Any, Callable
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile, status
 
-from knowledge.contracts import KnowledgeNotReadyError, KnowledgeValidationError, normalize_chunk_ids
-from knowledge.runtime import KnowledgeServices, create_knowledge_services
+from knowledge.contracts import ConversionRequestError, KnowledgeNotReadyError, KnowledgeValidationError, normalize_chunk_ids
+from knowledge.runtime import KnowledgeServices, create_docling_conversion, create_knowledge_services
 from knowledge.services import IngestionService, RagService
-from knowledge.settings import KnowledgeServiceSettings, KnowledgeSettings
+from knowledge.settings import DoclingConversionSettings, KnowledgeServiceSettings, KnowledgeSettings
 from knowledge.transport import (
+    ConversionReadyPayload,
+    ConversionResultPayload,
+    ConversionTaskPayload,
     EvaluationSearchRequest,
     IngestionRequest,
     InvalidateRequest,
     SearchRequest,
     TableEvidenceRequest,
+    PageEvidenceRequest,
+    page_evidence_to_payload,
+    figure_evidence_to_payload,
     table_evidence_to_payload,
     WarmupRequest,
     evaluation_result_to_payload,
@@ -288,6 +294,19 @@ def create_app(
         items = await rag_service(request).read_table_evidence(anchor, **values)
         return table_evidence_to_payload(items)
 
+    @app.post("/api/v1/page-evidence", dependencies=protected, tags=["retrieval"])
+    async def page_evidence(body: PageEvidenceRequest, request: Request) -> dict[str,Any]:
+        if body.figure_block_id is not None:
+            raise KnowledgeValidationError("页内目录不接受figure_block_id")
+        return page_evidence_to_payload(await rag_service(request).list_page_evidence(body.anchor_chunk_id))
+
+    @app.post("/api/v1/figure-evidence", dependencies=protected, tags=["retrieval"])
+    async def figure_evidence(body: PageEvidenceRequest, request: Request) -> dict[str,Any]:
+        if body.figure_block_id is None:
+            raise KnowledgeValidationError("读取图片必须指定figure_block_id")
+        item=await rag_service(request).read_figure_evidence(body.anchor_chunk_id,body.figure_block_id)
+        return figure_evidence_to_payload(item)
+
     @app.post(
         "/api/v1/ingestions",
         dependencies=protected,
@@ -302,6 +321,77 @@ def create_app(
     return app
 
 
+def create_docling_app(
+    config: DoclingConversionSettings | None = None, *, runner: Any = None,
+) -> FastAPI:
+    """现有 Docling 容器的协议入口；所有转换和任务实现归建库模块。"""
+    configured = config or DoclingConversionSettings.from_env()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        conversion = create_docling_conversion(configured, runner=runner)
+        await conversion.start()
+        app.state.conversion = conversion
+        app.state.work_root = conversion.work_root
+        try:
+            yield
+        finally:
+            await conversion.close()
+
+    app = FastAPI(title="Knowledge ingestion PDF conversion", lifespan=lifespan)
+
+    async def authorize(x_api_key: str = Header(default="")) -> None:
+        if configured.api_key and not hmac.compare_digest(
+            x_api_key.encode(), configured.api_key.encode(),
+        ):
+            raise HTTPException(401, "invalid_api_key")
+
+    @app.exception_handler(ConversionRequestError)
+    async def conversion_error(_request: Request, exc: ConversionRequestError):
+        from fastapi.responses import JSONResponse
+
+        codes = {"unknown_task": 404, "task_not_successful": 409,
+                 "pdf_too_large": 413, "task_capacity_reached": 503}
+        return JSONResponse(status_code=codes.get(exc.code, 422), content={"detail": exc.code})
+
+    @app.get("/ready", dependencies=[Depends(authorize)], response_model=ConversionReadyPayload)
+    async def ready():
+        return {"status": "ready", "repair_mode": configured.mode, "worker_concurrency": 1}
+
+    @app.post("/v1/convert/file/async", dependencies=[Depends(authorize)],
+              response_model=ConversionTaskPayload, response_model_exclude_none=True)
+    async def submit(
+        request: Request, files: list[UploadFile] = File(...),
+        do_ocr: bool = Form(True), force_ocr: bool = Form(False),
+        table_mode: str = Form("fast"), document_timeout: int = Form(1800),
+        do_picture_description: bool = Form(False), do_chart_extraction: bool = Form(False),
+    ):
+        try:
+            if len(files) != 1:
+                raise ConversionRequestError("one_pdf_required")
+            return await request.app.state.conversion.submit(
+                files[0].filename or "", files[0].read,
+                ocr=do_ocr, force=force_ocr, timeout=document_timeout,
+                table_mode=table_mode, picture_description=do_picture_description,
+                chart_extraction=do_chart_extraction,
+            )
+        finally:
+            for uploaded in files:
+                await uploaded.close()
+
+    @app.get("/v1/status/poll/{task_id}", dependencies=[Depends(authorize)],
+             response_model=ConversionTaskPayload)
+    async def status(task_id: str, request: Request):
+        return await request.app.state.conversion.status(task_id)
+
+    @app.get("/v1/result/{task_id}", dependencies=[Depends(authorize)],
+             response_model=ConversionResultPayload, response_model_exclude_none=True)
+    async def result(task_id: str, request: Request):
+        return await request.app.state.conversion.result(task_id)
+
+    return app
+
+
 load_dotenv()
 app = create_app()
 
@@ -309,6 +399,7 @@ app = create_app()
 __all__ = [
     "app",
     "create_app",
+    "create_docling_app",
     "create_knowledge_services_from_env",
     "create_knowledge_settings",
 ]

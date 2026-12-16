@@ -75,7 +75,7 @@ def test_raw_boundaries_restore_text_neighbors_and_attach_only_immediate_table(t
     documents, *_ = ingest(tmp_path, document)
     texts = [d for d in documents if d.metadata.doc_type == "text"]
     assert any(d.metadata.get("next_chunk_id") for d in texts)
-    assert all(d.metadata.get("adjacency_version") == 2 for d in documents)
+    assert all(d.metadata.get("adjacency_version") == 3 for d in documents)
     attached = [d for d in texts if d.metadata.get("adjacent_table_block_ids_json")]
     assert len(attached) == 2
     assert all(json.loads(d.metadata["adjacent_table_block_ids_json"]) == ["table"] for d in attached)

@@ -422,9 +422,12 @@ def test_runtime_selects_model_and_tool_catalog(monkeypatch) -> None:
         "search",
         "make_excel_table",
         "query_internal_knowledge",
+        "read_internal_evidence",
         "docx_tool",
         "md_tool",
     ]
+    assert dependencies.tool_names_for(ToolCapability.KNOWLEDGE_RETRIEVAL)==frozenset({
+        "query_internal_knowledge","read_internal_evidence"})
     asyncio.run(runtime.close())
 
 

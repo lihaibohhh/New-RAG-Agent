@@ -52,6 +52,8 @@ dependencies = [
     "huggingface-hub==0.36.0",
     "prometheus-client==0.21.1",
     "httpx==0.28.1",
+    # 建库 Docling 转换入口的 multipart 上传协议。
+    "python-multipart==0.0.32",
     # 当前 FastMCP 适配器仍使用 Python SDK v1 API；v2 是破坏性升级。
     "mcp>=1.28,<2",
 ]

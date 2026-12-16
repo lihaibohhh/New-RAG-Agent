@@ -15,6 +15,14 @@ class KnowledgeNotReadyError(RuntimeError):
     """知识语料尚未完成建库，不能读取不完整快照。"""
 
 
+class ConversionRequestError(KnowledgeValidationError):
+    """PDF 转换请求失败；code 由协议层映射，不携带文档或供应商内容。"""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
 def normalize_chunk_ids(chunk_ids: list[str] | tuple[str, ...]) -> tuple[str, ...]:
     """限制一次原文批量读取，保留请求顺序并去重。"""
     if not isinstance(chunk_ids, (list, tuple)) or len(chunk_ids) > 100:
@@ -339,6 +347,39 @@ class RetrievalResult:
 
 
 @dataclass(frozen=True)
+class PageEvidence:
+    """命中页内可读取的图表目录，不携带图片或模型生成解释。"""
+
+    block_id: str
+    kind: str
+    source_file: str
+    source_pages: tuple[int, ...]
+    title: str = ""
+    quality_state: str = "usable"
+    row_count: int | None = None
+    column_count: int | None = None
+    header_preview: str = ""
+    row_label_preview: str = ""
+
+
+@dataclass(frozen=True)
+class FigureEvidence:
+    """仅供适配器临时使用的原图证据，图片不得进入聊天状态。"""
+
+    anchor_chunk_id: str
+    document_id: str
+    figure_block_id: str
+    source_file: str
+    source_pages: tuple[int, ...]
+    asset_id: str
+    sha256: str
+    media_type: str
+    image_base64: str = field(repr=False)
+    context: str = ""
+    quality_state: str = "uncertain"
+
+
+@dataclass(frozen=True)
 class TableEvidence:
     """按原始表格行组有界读取的证据；行范围为0起始、右开区间。"""
 
@@ -434,6 +475,8 @@ __all__ = [
     "RetrievalResult",
     "SourceReference",
     "StoredChunk",
+    "PageEvidence",
+    "FigureEvidence",
     "TableEvidence",
     "WarmupStatus",
 ]

@@ -26,6 +26,7 @@ def table_evidence_item(evidence: TableEvidence) -> dict:
         content_truncated=evidence.truncated,
         content=(
             f"[来源：{evidence.source_file} 第{pages}页；关联命中 {evidence.anchor_chunk_id}]\n"
+            + f"再次读取使用原始anchor_chunk_id={evidence.anchor_chunk_id!r}；当前chunk_id是临时证据ID，不能用于查库。\n"
             + scope + continuation
             + ("\n解析诊断：" + "、".join(evidence.issues) if evidence.issues else "")
             + "\n" + evidence.content

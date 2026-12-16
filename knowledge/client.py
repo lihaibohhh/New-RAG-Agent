@@ -16,6 +16,8 @@ from knowledge.contracts import (
     RetrievalResult,
     StoredChunk,
     TableEvidence,
+    FigureEvidence,
+    PageEvidence,
     WarmupStatus,
     normalize_chunk_ids,
 )
@@ -28,6 +30,9 @@ from knowledge.transport import (
     InvalidateRequest,
     SearchRequest,
     TableEvidenceRequest,
+    PageEvidenceRequest,
+    page_evidence_from_payload,
+    figure_evidence_from_payload,
     table_evidence_from_payload,
     WarmupRequest,
     evaluation_result_from_payload,
@@ -152,14 +157,24 @@ class _KnowledgeHttpTransport:
 class HttpRagService(_KnowledgeHttpTransport):
     """直接实现RAG公共契约的Knowledge HTTP客户端。"""
 
+    async def list_page_evidence(self, anchor_chunk_id: str) -> tuple[PageEvidence,...]:
+        body=_validated_request(PageEvidenceRequest,anchor_chunk_id=anchor_chunk_id)
+        return page_evidence_from_payload(await self._request("POST","/api/v1/page-evidence",json=body.model_dump(mode="json")))
+
+    async def read_figure_evidence(self, anchor_chunk_id: str, figure_block_id: str) -> FigureEvidence | None:
+        body=_validated_request(PageEvidenceRequest,anchor_chunk_id=anchor_chunk_id,figure_block_id=figure_block_id)
+        return figure_evidence_from_payload(await self._request("POST","/api/v1/figure-evidence",json=body.model_dump(mode="json")))
+
     async def read_table_evidence(
         self, anchor_chunk_id: str, *, table_block_id: str | None = None,
         row_start: int = 0, row_end: int | None = None, max_chars: int = 4000,
+        page_scope: bool = False, row_query: str = "",
     ) -> tuple[TableEvidence, ...]:
         request = _validated_request(
             TableEvidenceRequest, anchor_chunk_id=anchor_chunk_id,
             table_block_id=table_block_id, row_start=row_start,
             row_end=row_end, max_chars=max_chars,
+            page_scope=page_scope, row_query=row_query,
         )
         payload = await self._request("POST", "/api/v1/table-evidence", json=request.model_dump(mode="json"))
         return table_evidence_from_payload(payload)

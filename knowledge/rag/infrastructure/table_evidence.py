@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import unicodedata
 from pathlib import Path
 from typing import Any
 
 from knowledge.contracts import KnowledgeValidationError, StoredChunk, TableEvidence
 from knowledge.foundation.document_artifacts import read_document
+from knowledge.rag.infrastructure.page_evidence import page_blocks
 
 
 class TableEvidenceReader:
@@ -20,9 +22,12 @@ class TableEvidenceReader:
     async def read(
         self, anchor_chunk_id: str, *, table_block_id: str | None = None,
         row_start: int = 0, row_end: int | None = None, max_chars: int = 4000,
+        page_scope: bool = False, row_query: str = "",
     ) -> tuple[TableEvidence, ...]:
         if not isinstance(anchor_chunk_id, str) or not anchor_chunk_id.strip():
             raise KnowledgeValidationError("anchor_chunk_id不能为空")
+        if anchor_chunk_id.startswith(("table_evidence_","figure_evidence_")):
+            raise KnowledgeValidationError("临时证据ID不能查库，请使用结果中的原始anchor_chunk_id")
         if (
             isinstance(row_start, bool) or not isinstance(row_start, int) or row_start < 0
             or (row_end is not None and (
@@ -30,22 +35,30 @@ class TableEvidenceReader:
             ))
             or isinstance(max_chars, bool) or not isinstance(max_chars, int)
             or not 512 <= max_chars <= 16000
+            or not isinstance(page_scope,bool) or not isinstance(row_query,str) or len(row_query)>200
         ):
             raise KnowledgeValidationError("表格行范围或读取预算无效")
         anchors = await self._corpus.get_chunks_by_ids([anchor_chunk_id])
         if not anchors:
             return ()
         return await asyncio.to_thread(
-            self._read, anchors[0], table_block_id, row_start, row_end, max_chars
+            self._read, anchors[0], table_block_id, row_start, row_end, max_chars, page_scope, row_query
         )
 
-    def _read(self, anchor: StoredChunk, target, start, end, budget):
+    def _read(self, anchor: StoredChunk, target, start, end, budget, page_scope=False, row_query=""):
         metadata = anchor.metadata
         document_id = metadata.get("document_id")
         field = "block_ids_json" if metadata.doc_type == "table" else "adjacent_table_block_ids_json"
-        if metadata.doc_type not in {"text", "table"} or not document_id:
+        if metadata.doc_type not in ({"text", "table", "image"} if page_scope else {"text", "table"}) or not document_id:
             return ()
-        references = json.loads(metadata.get(field, "[]"))
+        document = None
+        if page_scope:
+            if target is None:
+                raise KnowledgeValidationError("页内读表必须先从图表目录选择table_block_id")
+            document=read_document(self._root,document_id)
+            references=[b["info"]["block_id"] for b in page_blocks(anchor,document,"table")]
+        else:
+            references = json.loads(metadata.get(field, "[]"))
         if not isinstance(references, list) or not all(isinstance(i, str) for i in references):
             raise ValueError("无效表格引用")
         if target is not None and target not in references:
@@ -53,7 +66,7 @@ class TableEvidenceReader:
         references = [target] if target is not None else list(dict.fromkeys(references))[:2]
         if not references:
             return ()
-        document = read_document(self._root, document_id)
+        document = document or read_document(self._root, document_id)
         if document.get("source_file") != metadata.source_file:
             raise ValueError("证据来源与命中来源不一致")
         blocks = {b["info"]["block_id"]: b for b in document["blocks"]}
@@ -69,7 +82,9 @@ class TableEvidenceReader:
                 continue
             if block["info"].get("quality_state", "usable") not in {"usable", "uncertain"}:
                 raise ValueError("保存的块质量状态无效")
-            results.append(_render(document, block, anchor.chunk_id, start, end, budget))
+            rendered=_render(document, block, anchor.chunk_id, start, end, budget, row_query)
+            if rendered is not None:
+                results.append(rendered)
         return tuple(results)
 
 
@@ -94,7 +109,7 @@ def _groups(cells):
         yield start, end, group
 
 
-def _render(document, block, anchor_id, start, end, budget):
+def _render(document, block, anchor_id, start, end, budget, row_query=""):
     total = block.get("row_count") or 0
     columns = block.get("column_count") or 0
     cells = block.get("cells", [])
@@ -118,7 +133,12 @@ def _render(document, block, anchor_id, start, end, budget):
             seen.add(key)
     issues = list(block["info"].get("issues", []))
     issues.extend(block["info"].get("quality_reasons", []))
-    uncertain = block["info"].get("quality_state") == "uncertain"
+    # 与建库的结构质量规则一致；仅题注关联不确定不否定单元格关系。
+    reasons = set(block["info"].get("quality_reasons", []))
+    uncertain = block["info"].get("quality_state") == "uncertain" and (
+        "table_context_layout" not in reasons
+        or bool(reasons - {"table_context_layout", "table_native_text_difference", "table_preview_unavailable"})
+    )
     if uncertain:
         issues.append("table_relations_unconfirmed")
     if not headers:
@@ -132,6 +152,14 @@ def _render(document, block, anchor_id, start, end, budget):
         parts.append("表头 " + _cells(headers))
     rows = [g for g in _groups([c for c in cells if c.get("column_header") is not True])
             if g[1] > start and g[0] < limit]
+    if row_query.strip():
+        def norm(text):
+            return "".join(unicodedata.normalize("NFKC",text).casefold().split())
+        terms=[norm(t) for t in row_query.split()]
+        rows=[g for g in rows if all(t in norm(" ".join(c["text"] for c in g[2])) for t in terms)]
+        if not rows:
+            return None
+        issues.append("table_rows_selected_by_query")
     consumed, next_row = [], None
     if len("\n".join(parts)) > budget:
         parts = [parts[0]]
@@ -149,15 +177,18 @@ def _render(document, block, anchor_id, start, end, budget):
             consumed.append((first, last))
     actual_start = consumed[0][0] if consumed else start
     actual_end = consumed[-1][1] if consumed else start
-    omitted = next_row is not None or actual_start > 0 and any(
+    omitted = bool(row_query.strip()) or next_row is not None or actual_start > 0 and any(
         c["row_start"] < actual_start and c.get("column_header") is not True for c in cells
     ) or actual_end < total and any(
         c["row_end"] > actual_end and c.get("column_header") is not True for c in cells
     )
-    if next_row is None and actual_end < total and consumed:
+    if next_row is None and actual_end < total and consumed and not row_query.strip():
         next_row = actual_end
     pages = tuple(sorted({r["page"] for r in block["info"]["regions"]}))
-    identity = json.dumps([document["document_id"], block["info"]["block_id"], actual_start, actual_end])
+    identity_parts=[document["document_id"], block["info"]["block_id"], actual_start, actual_end]
+    if row_query.strip():
+        identity_parts.append(row_query)
+    identity = json.dumps(identity_parts)
     return TableEvidence(
         evidence_id="table_evidence_" + hashlib.sha256(identity.encode()).hexdigest(),
         anchor_chunk_id=anchor_id, document_id=document["document_id"],

@@ -36,6 +36,10 @@ def stored(identifier, source="report.pdf", kind="text", **extra):
             "source_file": source,
             "page": 2,
             "doc_type": kind,
+            "document_id": "report",
+            "section_id": "root:report",
+            "adjacency_version": 3,
+            "quality_state": "usable",
             **extra,
         },
     )
@@ -166,7 +170,9 @@ async def test_neighbor_dedup_limit_and_anchor_only_persistence():
     corpus["A"] = stored("A", previous_chunk_id="B", next_chunk_id="shared")
     corpus["B"] = stored("B", previous_chunk_id="shared", next_chunk_id="missing")
     for key in ("shared", "C-p", "C-n", "D-p", "D-n", "E-p", "E-n"):
-        corpus[key] = stored(key)
+        anchor = "A" if key == "shared" else key.split("-")[0]
+        backlink = "previous_chunk_id" if key == "shared" or key.endswith("-n") else "next_chunk_id"
+        corpus[key] = stored(key, **{backlink: anchor})
     calls = []
 
     async def reader(ids):
@@ -226,7 +232,7 @@ async def test_invalid_neighbors_and_failures_keep_anchors():
 async def test_model_and_finalizer_see_neighbors_but_checkpoint_keeps_topk(
     tool_batches,
 ):
-    corpus = {"A": stored("A", next_chunk_id="N"), "N": stored("N")}
+    corpus = {"A": stored("A", next_chunk_id="N"), "N": stored("N", previous_chunk_id="A")}
 
     async def reader(ids):
         return [corpus[x] for x in ids if x in corpus]

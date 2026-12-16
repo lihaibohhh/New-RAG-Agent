@@ -89,6 +89,29 @@ def adapt_docling_document(
         media_type="application/json",
     )
     native = native_document(payload)
+    repair_audit = payload.get("result", payload).get("repair_audit")
+    repaired_tables = set()
+    if repair_audit is not None:
+        if (not isinstance(repair_audit, dict) or type(repair_audit.get("version")) is not int
+                or repair_audit["version"] != 1):
+            raise DocumentValidationError("Docling修复审计版本无效")
+        records = repair_audit.get("tables")
+        if not isinstance(records, list):
+            raise DocumentValidationError("Docling修复审计缺少表格记录")
+        known_tables = {table.get("self_ref", f"#/tables/{index}"): table
+                        for index, table in enumerate(native["tables"])}
+        for record in records:
+            if not isinstance(record, dict):
+                raise DocumentValidationError("Docling修复审计表格记录无效")
+            reference = record.get("table_ref")
+            if not isinstance(reference, str) or reference not in known_tables:
+                raise DocumentValidationError("Docling修复审计指向未知表格")
+            if not isinstance(record.get("changes"), list) or not record["changes"]:
+                raise DocumentValidationError("Docling修复审计缺少变更依据")
+            if (type(record.get("page")) is not int or record["page"] not in
+                    {p.get("page_no") for p in known_tables[reference].get("prov", [])}):
+                raise DocumentValidationError("Docling修复审计页码与表格不一致")
+            repaired_tables.add(reference)
     source_file, industry = source_identity(request.file_path, request.source_root)
     identifier = document_id(request.file_path)
     nodes = {}
@@ -219,6 +242,8 @@ def adapt_docling_document(
             sources = regions(item)
             issues = []
             issues_by_ref[reference] = issues
+            if reference in repaired_tables:
+                issues.append("table_alignment_repaired")
             if not sources or any(r.bbox is None for r in sources):
                 issues.append("missing_bbox")
             role = (
@@ -362,6 +387,8 @@ def adapt_docling_document(
         )
         if metadata.get("errors"):
             warnings += (f"docling_reported_errors:{len(metadata['errors'])}",)
+        if repair_audit is not None and repair_audit.get("picture_fallback"):
+            warnings += ("docling_picture_split_reverted: 图片拆分未确认，已从原PDF重做并保留原生图块",)
         document = ParsedDocument(
             identifier,
             source_file,

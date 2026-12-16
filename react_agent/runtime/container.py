@@ -26,6 +26,7 @@ from agent_tools.documents.docx import create_docx_tool
 from agent_tools.documents.excel import create_excel_tool
 from agent_tools.documents.markdown import create_markdown_tool
 from agent_tools.rag import create_rag_tool
+from agent_tools.evidence import FigureQuestionReader, create_evidence_tool
 from agent_tools.search import create_search_tool
 from react_agent.models import load_chat_model
 from react_agent.metering import estimate_configured_model_cost
@@ -94,6 +95,8 @@ def _compose_agent_dependencies(
         max_retries=settings.tools.rag.max_retries,
         timeout=settings.tools.rag.client_timeout,
     )
+    evidence_tool=create_evidence_tool(retrieval_service=rag_service,
+        vision_reader=FigureQuestionReader(settings.tools.figure_reader))
     output_dir = settings.storage.OUTPUT_DIR
     excel_tool = create_excel_tool(
         output_dir=output_dir,
@@ -105,11 +108,13 @@ def _compose_agent_dependencies(
     tools: tuple[Any, ...] = (
         excel_tool,
         rag_tool,
+        evidence_tool,
         docx_tool,
         markdown_tool,
     )
     capabilities = {
         rag_tool.name: frozenset({ToolCapability.KNOWLEDGE_RETRIEVAL}),
+        evidence_tool.name: frozenset({ToolCapability.KNOWLEDGE_RETRIEVAL}),
     }
     if agent_context.enable_web_search:
         search_tool = create_search_tool(

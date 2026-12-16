@@ -1,0 +1,132 @@
+{
+  "source": "2026年2月飞瓜抖音电商营销月报.pdf",
+  "original_page": 12,
+  "segment_page": 6,
+  "decision": {
+    "page": 6,
+    "parent": {
+      "id": 23,
+      "bbox": {
+        "l": 287.6081237792969,
+        "t": 229.3275146484375,
+        "r": 859.1028442382812,
+        "b": 475.6341857910156,
+        "coord_origin": "TOPLEFT"
+      },
+      "confidence": 0.5102096796035767
+    },
+    "child_ids": [
+      15,
+      17
+    ],
+    "children": [
+      {
+        "id": 15,
+        "bbox": {
+          "l": 287.5625305175781,
+          "t": 243.03514099121094,
+          "r": 522.04248046875,
+          "b": 441.3727722167969,
+          "coord_origin": "TOPLEFT"
+        },
+        "confidence": 0.6211548447608948
+      },
+      {
+        "id": 17,
+        "bbox": {
+          "l": 555.2554321289062,
+          "t": 230.39871215820312,
+          "r": 859.9542846679688,
+          "b": 475.2802429199219,
+          "coord_origin": "TOPLEFT"
+        },
+        "confidence": 0.6018276810646057
+      }
+    ],
+    "reason": "independent_subfigures"
+  },
+  "page_size": {
+    "width": 960.0,
+    "height": 540.0
+  },
+  "failed_pictures": [
+    {
+      "self_ref": "#/pictures/42",
+      "prov": [
+        {
+          "page_no": 6,
+          "bbox": {
+            "l": 43.867435455322266,
+            "t": 310.87493896484375,
+            "r": 860.0934448242188,
+            "b": 64.2913818359375,
+            "coord_origin": "BOTTOMLEFT"
+          },
+          "charspan": [
+            0,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "self_ref": "#/pictures/43",
+      "prov": [
+        {
+          "page_no": 6,
+          "bbox": {
+            "l": 798.01904296875,
+            "t": 506.4001655578613,
+            "r": 914.4441528320312,
+            "b": 481.8487091064453,
+            "coord_origin": "BOTTOMLEFT"
+          },
+          "charspan": [
+            0,
+            0
+          ]
+        }
+      ]
+    }
+  ],
+  "restored_pictures": [
+    {
+      "self_ref": "#/pictures/41",
+      "prov": [
+        {
+          "page_no": 6,
+          "bbox": {
+            "l": 43.867435455322266,
+            "t": 310.87493896484375,
+            "r": 860.0934448242188,
+            "b": 64.2913818359375,
+            "coord_origin": "BOTTOMLEFT"
+          },
+          "charspan": [
+            0,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "self_ref": "#/pictures/42",
+      "prov": [
+        {
+          "page_no": 6,
+          "bbox": {
+            "l": 798.01904296875,
+            "t": 506.4001655578613,
+            "r": 914.4441528320312,
+            "b": 481.8487091064453,
+            "coord_origin": "BOTTOMLEFT"
+          },
+          "charspan": [
+            0,
+            0
+          ]
+        }
+      ]
+    }
+  ]
+}

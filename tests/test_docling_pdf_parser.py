@@ -39,6 +39,96 @@ def native_payload():
     }}, "status": "success"}
 
 
+def repaired_payload():
+    payload = native_payload()
+    native = payload["document"]["json_content"]
+    native["body"]["children"].append({"$ref": "#/tables/0"})
+    native["tables"] = [{"self_ref": "#/tables/0", "label": "table", "data": {
+        "num_rows": 3, "num_cols": 2, "table_cells": [
+            {"text": "Category", "start_row_offset_idx": 0, "end_row_offset_idx": 1,
+             "start_col_offset_idx": 0, "end_col_offset_idx": 1, "column_header": True},
+            {"text": "Value", "start_row_offset_idx": 0, "end_row_offset_idx": 1,
+             "start_col_offset_idx": 1, "end_col_offset_idx": 2, "column_header": True},
+            {"text": "X", "start_row_offset_idx": 1, "end_row_offset_idx": 3,
+             "start_col_offset_idx": 0, "end_col_offset_idx": 1},
+            {"text": "1", "start_row_offset_idx": 1, "end_row_offset_idx": 2,
+             "start_col_offset_idx": 1, "end_col_offset_idx": 2},
+            {"text": "2", "start_row_offset_idx": 2, "end_row_offset_idx": 3,
+             "start_col_offset_idx": 1, "end_col_offset_idx": 2},
+        ]}, "prov": [{"page_no": 1, "bbox": {
+            "l": 60, "t": 140, "r": 300, "b": 240, "coord_origin": "TOPLEFT",
+        }}]}]
+    payload["repair_audit"] = {"version": 1, "tables": [
+        {"table_ref": "#/tables/0", "page": 1, "changes": [{"method": "test_fixture"}]},
+    ]}
+    return payload
+
+
+def test_native_picture_rollback_warning_and_audit_are_preserved(source_pdf, tmp_path):
+    from knowledge.ingestion.infrastructure.parsing.docling_document import adapt_docling_document
+
+    payload = native_payload()
+    payload["repair_audit"] = {
+        "version": 1, "tables": [], "pictures": [],
+        "picture_strategy": "docling_native_fallback",
+        "picture_fallback": {"reason": "picture_child_reference_unresolved", "page": 1,
+                             "child_id": 8, "candidate_count": 0},
+    }
+    native = payload["document"]["json_content"]
+    native["body"]["children"].append({"$ref": "#/pictures/0"})
+    native["pictures"] = [{"self_ref": "#/pictures/0", "label": "picture", "prov": [
+        {"page_no": 1, "bbox": {"l": 60, "t": 180, "r": 300, "b": 400, "coord_origin": "TOPLEFT"}},
+    ]}]
+    store = JsonDocumentStore(tmp_path / "evidence")
+    document = adapt_docling_document(ParseRequest(str(source_pdf)), payload, store=store)
+    figure = next(b for b in document.blocks if b.kind == "figure")
+    assert figure.info.native_ref == "#/pictures/0" and store.load_asset(figure.asset)
+    assert any("docling_picture_split_reverted" in w for w in document.warnings)
+    assert json.loads(store.load_asset(document.raw_parse_asset))["repair_audit"] == payload["repair_audit"]
+
+
+def test_repaired_table_keeps_evidence_and_uncertainty_through_chunks(source_pdf, tmp_path):
+    from knowledge.ingestion.document_processing import DocumentProcessor, to_parse_result
+    from knowledge.ingestion.infrastructure.parsing.docling_document import adapt_docling_document
+    from knowledge.ingestion.quality import apply_quality_decisions, assess_document_quality
+
+    payload = repaired_payload()
+    store = JsonDocumentStore(tmp_path / "evidence")
+    document = adapt_docling_document(ParseRequest(str(source_pdf)), payload, store=store)
+    report = assess_document_quality(document, store)
+    assert any(f.code == "table_alignment_repaired" and f.severity == "warning" for f in report.findings)
+    decided = apply_quality_decisions(document, report)
+    table = next(b for b in decided.blocks if b.kind == "table")
+    assert table.info.quality_state == "uncertain" and table.cells[2].row_end == 3
+    raw = json.loads(store.load_asset(document.raw_parse_asset))
+    assert raw["repair_audit"] == payload["repair_audit"]
+    chunks = to_parse_result(DocumentProcessor(count_tokens=len).process(decided)).chunks
+    tables = [c for c in chunks if c.doc_type == "table"]
+    assert tables and all(c.source_page == 1 for c in tables)
+    assert all(c.metadata["quality_state"] == "uncertain" for c in tables)
+    assert all("table_alignment_repaired" in c.metadata["quality_reasons_json"] for c in tables)
+
+
+@pytest.mark.parametrize("invalid", ["version", "reference", "page", "changes"])
+def test_invalid_repair_audit_is_rejected(source_pdf, tmp_path, invalid):
+    from knowledge.ingestion.document_processing import DocumentValidationError
+    from knowledge.ingestion.infrastructure.parsing.docling_document import adapt_docling_document
+
+    payload = repaired_payload()
+    audit = payload["repair_audit"]
+    if invalid == "version":
+        audit["version"] = True
+    elif invalid == "reference":
+        audit["tables"][0]["table_ref"] = "#/texts/0"
+    elif invalid == "page":
+        audit["tables"][0]["page"] = True
+    else:
+        audit["tables"][0]["changes"] = []
+    with pytest.raises(DocumentValidationError, match="修复审计"):
+        adapt_docling_document(ParseRequest(str(source_pdf)), payload,
+                               store=JsonDocumentStore(tmp_path / "evidence"))
+
+
 @pytest.mark.asyncio
 async def test_native_retry_logs_attempts_and_keeps_original_pages(source_pdf, tmp_path, caplog):
     uploads = []

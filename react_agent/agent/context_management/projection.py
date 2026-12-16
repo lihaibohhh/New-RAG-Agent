@@ -283,15 +283,27 @@ def _project_retrieval_payload(
     data = payload.get("data")
     raw_results = data.get("results") if isinstance(data, dict) else []
     raw_results = raw_results if isinstance(raw_results, list) else []
-    for index, evidence in enumerate(outcome.evidence):
-        raw = raw_results[index] if index < len(raw_results) else {}
-        raw = raw if isinstance(raw, dict) else {}
+    entries = [
+        (index, evidence, raw_results[index] if index < len(raw_results) and isinstance(raw_results[index], dict) else {})
+        for index, evidence in enumerate(outcome.evidence)
+    ]
+    anchors = sum(raw.get("role") != "neighbor" for _, _, raw in entries)
+    # 先给命中分配预算，再尝试补充；展示时仍恢复原来的阅读顺序。
+    entries.sort(key=lambda entry: bool(anchors and entry[2].get("role") == "neighbor"))
+    positions: dict[int, int] = {}
+    anchors_complete = True
+    for index, evidence, raw in entries:
+        supplement = bool(anchors and raw.get("role") == "neighbor")
+        if supplement and not anchors_complete:
+            continue
         item: dict[str, Any] = {"chunk_id": evidence.chunk_id}
         if evidence.source_pages:
             item["source_pages"] = list(evidence.source_pages)
         for key in (
             "role", "position", "anchor_chunk_id", "supplement_kind", "table_block_id",
             "row_start", "row_end", "total_rows", "next_row_start", "issues",
+            "figure_block_id", "vision_generated", "uncertain", "input_sha256",
+            "attachment_anchor_id",
         ):
             if key in raw:
                 item[key] = raw[key]
@@ -308,6 +320,9 @@ def _project_retrieval_payload(
             item.update(content=body, content_truncated=evidence.content_truncated)
             visible.append(item)
             if len(_dump(projected)) > limit:
+                if supplement:
+                    visible.pop()
+                    continue
                 item.update(
                     content="表格正文因上下文预算未展示；请按anchor_chunk_id及table_block_id重新读取所需行。",
                     content_truncated=True,
@@ -315,10 +330,12 @@ def _project_retrieval_payload(
                 )
                 if len(_dump(projected)) > limit:
                     visible.pop()
-                    break
+                    anchors_complete = False
+                    continue
+            positions[id(item)] = index
             continue
         maximum_excerpt = min(
-            len(body), max(0, limit // max(len(outcome.evidence), 1) // 3)
+            len(body), max(0, limit // max(anchors if not supplement else len(entries), 1) // 3)
         )
         low, high = 0, maximum_excerpt
         best = -1
@@ -338,11 +355,18 @@ def _project_retrieval_payload(
                 low = middle + 1
             else:
                 high = middle - 1
-        if best < 0:
+        if best < 0 or supplement and best == 0:
             visible.pop()
-            break
+            if not supplement:
+                anchors_complete = False
+            continue
         item["content"] = body[:best]
         item["content_truncated"] = evidence.content_truncated or best < len(body)
+        positions[id(item)] = index
+        if not supplement and best < len(body):
+            anchors_complete = False
+
+    visible.sort(key=lambda item: positions[id(item)])
 
     has_visible_content = any(item.get("content") for item in visible)
     projected["data"]["has_visible_content"] = bool(has_visible_content)

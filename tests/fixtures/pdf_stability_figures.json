@@ -1,0 +1,25 @@
+{
+  "version":1,
+  "cases":[
+    {"id":"f_vera","sample":"vera","page":1,"region":[0.648,0.318,0.922,0.435],"title":"一年行业表现","units":["%"]},
+    {"id":"f_property_house_start","sample":"property","page":3,"region":[0.06,0.333,0.456,0.566],"title":"中国房屋新开工面积及同比变化","units":["万㎡","yoy"]},
+    {"id":"f_property_res_start","sample":"property","page":3,"region":[0.509,0.333,0.947,0.566],"title":"中国住宅新开工面积及同比变化","units":["万㎡","yoy"]},
+    {"id":"f_property_res_complete","sample":"property","page":3,"region":[0.51,0.665,0.944,0.915],"title":"中国住宅竣工面积及同比变化","units":["万㎡","yoy"]},
+    {"id":"f_property_house_complete","sample":"property","page":3,"region":[0.054,0.665,0.50,0.918],"title":"中国房屋竣工面积及同比变化","units":["万㎡","yoy"]},
+    {"id":"f_property_sales","sample":"property","page":6,"region":[0.06,0.64,0.49,0.87],"title":"公司签约销售金额","units":["亿元"]},
+    {"id":"f_property_land","sample":"property","page":6,"region":[0.52,0.64,0.95,0.87],"title":"公司新增土储建面","units":["万平米"]},
+    {"id":"f_mag_reserve_world","sample":"magnesium","page":2,"region":[0.12,0.64,0.47,0.82],"title":"2025年全球菱镁矿储量分布","units":["亿吨"]},
+    {"id":"f_mag_reserve_china","sample":"magnesium","page":2,"region":[0.54,0.64,0.91,0.82],"title":"2024年中国菱镁矿储量分布","units":["万吨"]},
+    {"id":"f_mag_mine_output","sample":"magnesium","page":3,"region":[0.12,0.56,0.47,0.75],"title":"2025年全球菱镁矿产量占比情况","units":["万吨"]},
+    {"id":"f_mag_metal_output","sample":"magnesium","page":3,"region":[0.55,0.56,0.91,0.75],"title":"2025年全球镁锭产量占比情况","units":[],"missing_unit_expected":true},
+    {"id":"f_mag_demand","sample":"magnesium","page":4,"region":[0.12,0.73,0.48,0.90],"title":"2025年全球镁需求结构","units":["万吨"]},
+    {"id":"f_mag_alloy","sample":"magnesium","page":4,"region":[0.56,0.73,0.91,0.90],"title":"2024年全球镁合金需求结构","units":["万吨"]},
+    {"id":"f_pack_ic","sample":"packaging","page":3,"region":[0.23,0.55,0.77,0.76],"title":"我国IC设计企业数量不断增长","units":["家"]},
+    {"id":"f_power_generation","sample":"power","page":2,"region":[0.06,0.56,0.48,0.95],"title":"美国过去10年年发电量","units":["TWh"]},
+    {"id":"f_power_hours","sample":"power","page":4,"region":[0.03,0.49,0.34,0.96],"title":"2024年美国发电装置平均发电小时数","units":[]},
+    {"id":"f_power_load_compare","sample":"power","page":4,"region":[0.40,0.48,0.64,0.96],"title":"中美尖峰负荷对比","units":["gw"]},
+    {"id":"f_power_peak","sample":"power","page":4,"region":[0.69,0.49,0.97,0.95],"title":"美国历史用电尖峰负荷","units":["GW"]},
+    {"id":"f_medical_table","sample":"medical","page":1,"region":[0.17,0.45,0.89,0.93],"title":"板块业绩","units":["百万元"],"allow_table":true},
+    {"id":"f_power_margin","sample":"power","page":9,"region":[0.67,0.55,0.98,0.96],"title":"公司21-25年销售毛利率","units":["%"]}
+  ]
+}

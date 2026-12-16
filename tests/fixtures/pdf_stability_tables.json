@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "label_source": "human inspection of frozen original-page renders; before inspecting new cell outputs",
+  "cases": [
+    {"id":"t_vera_tv","sample":"vera","page":2,"region":[0.03,0.08,0.97,0.65],"cells":[[1,5,"34.0"],[1,6,"35.0"]]},
+    {"id":"t_vera_it","sample":"vera","page":3,"region":[0.03,0.08,0.97,0.65],"cells":[[1,5,"34.2"],[1,6,"34.2"]]},
+    {"id":"t_mag_supply","sample":"magnesium","page":4,"region":[0.05,0.12,0.85,0.40],"cells":[[1,1,"146.8"],[10,2,"90.0"]]},
+    {"id":"t_mag_policy","sample":"magnesium","page":5,"region":[0.05,0.12,0.95,0.56],"cells":[[1,1,"工信部等17部门"]]},
+    {"id":"t_mag_robot","sample":"magnesium","page":5,"region":[0.05,0.60,0.95,0.70],"cells":[[3,1,"73.4"],[3,3,"0.73"]]},
+    {"id":"t_mag_material","sample":"magnesium","page":6,"region":[0.05,0.28,0.68,0.44],"cells":[[1,1,"250MPa"],[1,2,"300MPa"]]},
+    {"id":"t_mag_building","sample":"magnesium","page":6,"region":[0.05,0.49,0.95,0.60],"cells":[[6,7,"14.5"],[6,8,"15.0"]]},
+    {"id":"t_pack_types","sample":"packaging","page":3,"region":[0.05,0.10,0.95,0.31],"cells":[[1,2,"三星电子"],[2,2,"安靠科技"]],"text_match":"contains"},
+    {"id":"t_pack_ranking","sample":"packaging","page":4,"region":[0.20,0.09,0.80,0.41],"cells":[[2,3,"18.54"],[4,3,"5.00"]]},
+    {"id":"t_pack_financials","sample":"packaging","page":4,"region":[0.05,0.58,0.95,0.93],"cells":[[1,1,"286.7"],[2,2,"8.6"]]},
+    {"id":"t_property_land","sample":"property","page":4,"region":[0.03,0.40,0.51,0.88],"cells":[[2,1,"-3.36%"],[2,2,"38.58%"]]},
+    {"id":"t_property_forecast","sample":"property","page":5,"region":[0.03,0.34,0.97,0.94],"cells":[[17,1,"8.7"],[17,9,"5.7"]]},
+    {"id":"t_property_crland","sample":"property","page":6,"region":[0.50,0.15,0.96,0.53],"cells":[[6,3,"3.94"],[2,3,"331446"]]},
+    {"id":"t_power_mix","sample":"power","page":2,"region":[0.51,0.49,0.99,0.95],"cells":[[4,5,"42.6%"],[10,5,"10.3%"]]},
+    {"id":"t_power_capacity","sample":"power","page":3,"region":[0.03,0.42,0.98,0.95],"cells":[[2,10,"-4.3"],[4,11,"506"]]},
+    {"id":"t_power_regions","sample":"power","page":5,"region":[0.02,0.42,0.60,0.97],"cells":[[3,3,"86"]],"text_match":"contains"},
+    {"id":"t_power_outages","sample":"power","page":5,"region":[0.64,0.42,0.98,0.97],"cells":[[11,1,"662.6"],[11,2,"1.5"]]},
+    {"id":"t_power_ai","sample":"power","page":6,"region":[0.02,0.43,0.99,0.96],"cells":[[1,3,"18"],[2,7,"153"]]},
+    {"id":"t_power_sources","sample":"power","page":7,"region":[0.02,0.49,0.98,0.96],"cells":[[3,1,"~60"],[5,2,"≤90天"]]},
+    {"id":"t_power_ge","sample":"power","page":8,"region":[0.02,0.52,0.54,0.96],"cells":[[1,4,"173"],[4,4,"29.8"]]},
+    {"id":"t_power_siemens","sample":"power","page":8,"region":[0.59,0.51,0.91,0.80],"cells":[[1,2,"102"],[3,2,"80"]]}
+  ]
+}

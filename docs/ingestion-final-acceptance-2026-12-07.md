@@ -122,7 +122,7 @@ Local独立核验中，8份页包出现表格预检早停，另1份需要覆盖�
 - 本轮没有追加正式功能，仅增加/完善实验脚本与文档。三个实验脚本经Ruff及Python 3.10语法检查；受测产品源码哈希检查未发现变化。真实集成与普通离线回归分开记录。
 - 新增解析只临时启动独立`pdfcmp-plnp3wd9-docling`，完成后停止该容器并关闭Docker Desktop；正式业务容器未启动，正式数据、卷、索引、Chunk库、哈希清单及原PDF未改动。
 
-正式入口为本文、[处理包说明](../knowledge/ingestion/document_processing/README.md)、[设计决策](design-decisions.md)。后续Codex应先读本轮`final_scope.json`与`final_report.json`，再进入`experiments/pdf_ingestion/`，不要将历史实验配方整体移植为正式实现。
+正式入口为本文、[建库模块说明](../knowledge/ingestion/README.md)、[设计决策](design-decisions.md)。后续Codex应先读本轮`final_scope.json`与`final_report.json`，再进入`experiments/pdf_ingestion/`，不要将历史实验配方整体移植为正式实现。
 
 完整证据根：`C:\Users\24842\AppData\Local\Temp\pdf_new_chain_l5k556vo`。
 数据冻结及新增转换根：`C:\Users\24842\AppData\Local\Temp\pdf_final_dataset_zde94tfj`。

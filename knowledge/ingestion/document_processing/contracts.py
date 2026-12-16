@@ -84,6 +84,7 @@ class RelatedContext:
 
     text_ids: tuple[str, ...] = ()
     title_ids: tuple[str, ...] = ()
+    layout_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -117,6 +118,16 @@ class TableBlock:
     context: RelatedContext = field(default_factory=RelatedContext)
     kind: Literal["table"] = field(default="table", init=False)
 
+    @property
+    def structure_uncertain(self) -> bool:
+        """题注关联与少量原文字符差异不等于单元格关系未确认。"""
+        if self.info.quality_state != "uncertain":
+            return False
+        reasons = set(self.info.quality_reasons)
+        if "table_context_layout" not in reasons:
+            return True
+        return bool(reasons - {"table_context_layout", "table_native_text_difference", "table_preview_unavailable"})
+
 
 @dataclass(frozen=True)
 class OcrSpan:
@@ -127,6 +138,39 @@ class OcrSpan:
 
 
 @dataclass(frozen=True)
+class FigureVision:
+    """模型生成的图片解释，与原始OCR及图像分别保留。"""
+
+    kind: str
+    summary: str
+    uncertainties: tuple[str, ...]
+    model: str
+    prompt_version: str
+    input_asset_id: str
+    response_asset: AssetRef
+    context_digest: str | None = None
+
+
+@dataclass(frozen=True)
+class FigureContextLink:
+    """关联文字的原始ID、关系与依据；版面关联不是语义真值。"""
+
+    text_id: str
+    relation: Literal["title", "legend_unit", "source", "note"]
+    method: Literal["native", "layout"]
+
+
+@dataclass(frozen=True)
+class FigureContextView:
+    """供视觉模型阅读的扩展裁图；原始图块资产不变。"""
+
+    asset: AssetRef
+    region: SourceRegion
+    text_ids: tuple[str, ...] = ()
+    boundary_text_ids: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class FigureBlock:
     """图片解析框架：资产、原页位置、可选OCR及关联文本/标题。"""
 
@@ -134,6 +178,9 @@ class FigureBlock:
     asset: AssetRef | None = None
     ocr_spans: tuple[OcrSpan, ...] = ()
     context: RelatedContext = field(default_factory=RelatedContext)
+    vision: FigureVision | None = None
+    context_links: tuple[FigureContextLink, ...] = ()
+    context_view: FigureContextView | None = None
     kind: Literal["figure"] = field(default="figure", init=False)
 
 
@@ -229,10 +276,40 @@ class ParsedDocument:
             elif isinstance(element, TableBlock):
                 _validate_table(element, self.page_count, owner_pages)
             else:
+                if element.vision is not None:
+                    vision = element.vision
+                    if vision.kind not in {"chart", "diagram", "table", "photo", "logo", "decorative", "unknown"}:
+                        raise DocumentValidationError("未知的视觉解释类型")
+                    for value in (vision.model, vision.prompt_version, vision.input_asset_id):
+                        _required_text(value)
+                    _text(vision.summary)
+                    for value in vision.uncertainties:
+                        _required_text(value)
+                    input_ids = {a.asset_id for a in (
+                        element.asset, element.context_view.asset if element.context_view else None,
+                    ) if a is not None}
+                    if vision.input_asset_id not in input_ids:
+                        raise DocumentValidationError("视觉解释与输入图像不一致")
+                    _validate_asset(vision.response_asset)
                 for span in element.ocr_spans:
                     _text(span.text)
                     if span.region is not None:
                         _validate_region(span.region, self.page_count, owner_pages)
+                if element.context_view is not None:
+                    view = element.context_view
+                    _validate_asset(view.asset)
+                    _validate_region(view.region, self.page_count, owner_pages)
+                    if not view.asset.media_type.startswith("image/") or view.region.bbox is None:
+                        raise DocumentValidationError("图表上下文视图缺少图像或坐标")
+                    for region in info.regions:
+                        if region.page != view.region.page or region.bbox is None:
+                            continue
+                        a, b = region.bbox, view.region.bbox
+                        overlap = max(0., min(a[2], b[2]) - max(a[0], b[0])) * max(0., min(a[3], b[3]) - max(a[1], b[1]))
+                        if overlap < .85 * (a[2] - a[0]) * (a[3] - a[1]):
+                            raise DocumentValidationError("上下文视图未保留原图块主要区域")
+                        if not view.boundary_text_ids and not (b[0] <= a[0] and b[1] <= a[1] and b[2] >= a[2] and b[3] >= a[3]):
+                            raise DocumentValidationError("无边界依据时不能裁去原图区域")
             if (
                 isinstance(element, (TableBlock, FigureBlock))
                 and element.asset is not None
@@ -243,6 +320,9 @@ class ParsedDocument:
             by_id[info.block_id] = element
         for element in self.blocks:
             if isinstance(element, (TableBlock, FigureBlock)):
+                context_ids = set((*element.context.text_ids, *element.context.title_ids))
+                if not set(element.context.layout_ids).issubset(context_ids):
+                    raise DocumentValidationError("版面上下文必须引用已关联原文")
                 for target_id in (
                     *element.context.text_ids,
                     *element.context.title_ids,
@@ -251,6 +331,32 @@ class ParsedDocument:
                         raise DocumentValidationError(
                             "关联文本/标题必须指向本文档已有的文本元素"
                         )
+                    if target_id in element.context.layout_ids and not (
+                        {r.page for r in by_id[target_id].info.regions}
+                        & {r.page for r in element.info.regions}
+                    ):
+                        raise DocumentValidationError("版面上下文必须位于同页")
+                if isinstance(element, FigureBlock):
+                    ids = set((*element.context.text_ids, *element.context.title_ids))
+                    seen = set()
+                    for link in element.context_links:
+                        if (link.text_id not in ids or link.relation not in {"title", "legend_unit", "source", "note"}
+                                or link.method not in {"native", "layout"} or link.text_id in seen):
+                            raise DocumentValidationError("图片上下文关系无效或重复")
+                        seen.add(link.text_id)
+                        if link.method == "layout":
+                            target = by_id[link.text_id]
+                            if not set(r.page for r in target.info.regions).intersection(r.page for r in element.info.regions):
+                                raise DocumentValidationError("版面图文关联必须位于同页")
+                    if element.context_view and not set(element.context_view.text_ids).issubset(ids):
+                        raise DocumentValidationError("扩展视图引用了未关联的文字")
+                    if element.context_view:
+                        for identifier in element.context_view.boundary_text_ids:
+                            target = by_id.get(identifier)
+                            if (not isinstance(target, TextBlock) or not any(
+                                r.page == element.context_view.region.page for r in target.info.regions
+                            )):
+                                raise DocumentValidationError("图表分栏边界缺少同页文字依据")
 
     def to_dict(self) -> dict:
         """生成可JSON保存的结构；kind鉴别字段保留，原始文本不改写。"""

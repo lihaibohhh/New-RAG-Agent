@@ -115,9 +115,9 @@ def message(ids, call, query):
 async def test_cross_rag_anchor_priority_and_neighbor_dedup_without_state_writes():
     corpus = {
         "A": stored("A", previous_chunk_id="P", next_chunk_id="B"),
-        "B": stored("B", previous_chunk_id="P", next_chunk_id="N"),
-        "P": stored("P", source_pages="1,2"),
-        "N": stored("N"),
+        "B": stored("B", previous_chunk_id="A", next_chunk_id="N"),
+        "P": stored("P", source_pages="1,2", next_chunk_id="A"),
+        "N": stored("N", previous_chunk_id="B"),
     }
 
     async def reader(ids):
@@ -233,7 +233,7 @@ async def test_cross_rag_dedup_never_changes_checkpoint_topk(tool_batches):
     async def reader(ids):
         corpus = {
             "A": stored("A", next_chunk_id="N"),
-            "N": stored("N", source_pages="2,3"),
+            "N": stored("N", source_pages="2,3", previous_chunk_id="A"),
         }
         return [corpus[x] for x in ids if x in corpus]
 

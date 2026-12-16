@@ -6,7 +6,7 @@
 
 后续用户确认的阶段范围：自动补表改为仅完整短表（含来源≤1200字符、每次结果最多2张），长表跳过自动补充；指定文档/页码访问和复杂语义关联延期，本阶段不继续扩充这些评测或将其作为框架验收阻塞。原始结构和引用框架保留，后续升级后统一重建。
 下文数值均为收敛前实验的历史结果，特别是6000字符补表策略的用量，不能当作新短表策略的实测成本；历史失败和原评分保留。质量门槛问题尚未在这次短表改动中解决。
-随后已另行完成质量分层改造，规则与最新验证见[建库处理包](../knowledge/ingestion/document_processing/README.md)。租赁页包现保留4张表并生成27条入口，2张表带未确认提示，已验证BM25可召回21.1；这不是重新执行下文模型评测的成绩，原5/8及9/11→6/11不改写。
+随后已另行完成质量分层改造，当前规则与验证入口见[建库模块](../knowledge/ingestion/README.md)。租赁页包现保留4张表并生成27条入口，2张表带未确认提示，已验证BM25可召回21.1；这不是重新执行下文模型评测的成绩，原5/8及9/11→6/11不改写。
 
 完整证据目录：`C:\Users\24842\AppData\Local\Temp\pdf_new_chain__3h7fd8t`。首先读取`protocol.json`、`protocol_addendum.json`、`evaluation_report.json`和`validation.json`。
 旧基线目录：`C:\Users\24842\AppData\Local\Temp\pdf_backend_compare_plnp3wd9`。实验代码在`experiments/pdf_ingestion/new_chain_evaluation.py`、`new_chain_oracle.py`，评分器及工具协议研究测试为`test_new_chain_evaluation.py`。

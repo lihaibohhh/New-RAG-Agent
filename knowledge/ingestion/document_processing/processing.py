@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import replace
+from pathlib import PurePosixPath
 import hashlib
 import json
 
@@ -21,6 +22,8 @@ from .contracts import (
     TextBlock,
     UnitPurpose,
 )
+from .figure_context import associate_chart_context, context_text_allowed, figure_context_text
+from .noise import annotate_noise, chart_text_ids, suppression_reason
 
 
 class DocumentProcessor:
@@ -60,7 +63,7 @@ class DocumentProcessor:
         *,
         contexts: Mapping[str, RelatedContext] | None = None,
     ) -> ProcessingResult:
-        """只应用显式引用，不推断邻近关系、表头、金额单位或续表。"""
+        """应用原文关联与保守同页主题，不推断单元格、单位或续表。"""
         document.validate()
         if contexts:
             eligible = {
@@ -78,12 +81,13 @@ class DocumentProcessor:
                     link = RelatedContext(
                         tuple(dict.fromkeys((*previous.text_ids, *link.text_ids))),
                         tuple(dict.fromkeys((*previous.title_ids, *link.title_ids))),
+                        tuple(dict.fromkeys((*previous.layout_ids, *link.layout_ids))),
                     )
                     block = replace(block, context=link)
                 blocks.append(block)
             document = replace(document, blocks=tuple(blocks))
             document.validate()
-        return _Builder(self).build(document)
+        return _Builder(self).build(associate_chart_context(annotate_noise(document)))
 
     def _tokens(self, text: str) -> int:
         result = self._counter(text)
@@ -130,6 +134,7 @@ class _Builder:
     def build(self, document: ParsedDocument) -> ProcessingResult:
         self.document = document
         self.by_id = {b.info.block_id: b for b in document.blocks}
+        chart_context = chart_text_ids(document)
         self.issues.extend(
             ProcessingIssue(block.info.block_id, "source_issue", message)
             for block in document.blocks
@@ -144,6 +149,11 @@ class _Builder:
                 pending.clear()
 
         for block in document.blocks:
+            reason = suppression_reason(block)
+            if reason:
+                flush()
+                self._issue(block, "retrieval_noise_omitted", reason)
+                continue
             if block.info.quality_state == "excluded":
                 flush()
                 self._issue(block, "block_quarantined", "局部质量缺陷：保留原始证据，不生成检索单元")
@@ -162,7 +172,8 @@ class _Builder:
                 "toc",
                 "furniture",
             }:
-                if block.info.role == "heading":
+                standalone = block.info.role in {"heading", "caption"} and block.info.block_id in chart_context
+                if block.info.role == "heading" or standalone:
                     flush()
                 if pending and (
                     not _pages((block,))
@@ -176,7 +187,7 @@ class _Builder:
                     if self.policy._tokens(candidate) > self.policy._limit:
                         flush()
                     pending.append((block, piece))
-                if block.info.role == "heading":
+                if standalone:
                     flush()
             else:
                 flush()
@@ -211,10 +222,9 @@ class _Builder:
             else RelatedContext()
         )
         context = RelatedContext(
-            tuple(i for i in context.text_ids if self.by_id[i].info.role not in {"toc", "furniture"}
-                  and self.by_id[i].info.quality_state == "usable"),
-            tuple(i for i in context.title_ids if self.by_id[i].info.role not in {"toc", "furniture"}
-                  and self.by_id[i].info.quality_state == "usable"),
+            tuple(i for i in context.text_ids if context_text_allowed(first, self.by_id[i])),
+            tuple(i for i in context.title_ids if context_text_allowed(first, self.by_id[i])),
+            tuple(i for i in context.layout_ids if context_text_allowed(first, self.by_id[i])),
         )
         related = tuple(
             self.by_id[i]
@@ -242,11 +252,11 @@ class _Builder:
                 context_source_pages=_pages(related),
                 row_range=row_range,
                 role=role,
-                asset_ids=tuple(
-                    b.asset.asset_id
-                    for b in blocks
-                    if isinstance(b, (TableBlock, FigureBlock)) and b.asset is not None
-                ),
+                asset_ids=tuple(dict.fromkeys(
+                    asset.asset_id for b in blocks if isinstance(b, (TableBlock, FigureBlock))
+                    for asset in (b.asset, b.context_view.asset if isinstance(b, FigureBlock) and b.context_view else None)
+                    if asset is not None
+                )),
             )
         )
 
@@ -265,7 +275,8 @@ class _Builder:
                 if text.info.role in {"toc", "furniture"} or text.info.quality_state != "usable":
                     continue
                 pages = ",".join(map(str, _pages((text,)))) or "未知"
-                parts.append(f"[{label} p{pages}] {text.text}")
+                method = " 版面关联，待核验" if identifier in block.context.layout_ids else ""
+                parts.append(f"[{label} p{pages}{method}] {text.text}")
         content = "\n".join(parts)
         if not content or not self.policy._context_limit:
             return ""
@@ -278,6 +289,29 @@ class _Builder:
             content = self.policy._split(content, self.policy._context_limit)[0]
         return content
 
+    def _theme(self, block: TableBlock | FigureBlock, *, context: str | None = None) -> str:
+        if not self.policy._context_limit:
+            return ""
+        context = self._context(block) if context is None else context
+        title = PurePosixPath(self.document.source_file.replace("\\", "/")).stem
+        theme = "\n".join(filter(None, [context, f"[文档] {title}" if title else ""]))
+        return self.policy._split(theme, self.policy._context_limit)[0] if theme else ""
+
+    def _prefixed_units(self, block: FigureBlock, body: str, prefix: str) -> None:
+        if not prefix:
+            self._text_units(block, body, "figure")
+            return
+        prefix += "\n"
+        budget = self.policy._limit - self.policy._tokens(prefix)
+        while budget > 0:
+            pieces = self.policy._split(body, budget)
+            if all(self.policy._tokens(prefix + piece) <= self.policy._limit for piece in pieces):
+                for piece in pieces:
+                    self._add((block,), prefix + piece, "figure")
+                return
+            budget -= 1
+        raise ValueError("Token预算不足以保留图表主题与正文")
+
     def _text_units(
         self, block: DocumentBlock, content: str, purpose: UnitPurpose
     ) -> None:
@@ -285,14 +319,40 @@ class _Builder:
             self._add((block,), piece, purpose)
 
     def _figure(self, block: FigureBlock) -> None:
-        text = "\n".join(
-            filter(
-                None, [self._context(block), *(span.text for span in block.ocr_spans)]
-            )
-        )
+        if block.vision is not None and block.vision.kind in {"logo", "decorative"}:
+            self._issue(block, "vision_non_content_omitted", "视觉分类为标识或装饰，保留原始资产和分类依据")
+            return
+        description = ""
+        if block.vision is not None:
+            description = "\n".join(filter(None, [
+                block.vision.summary,
+                "不确定项：" + "；".join(block.vision.uncertainties) if block.vision.uncertainties else "",
+            ]))
+        context = figure_context_text(block, self.by_id) if block.context_links else self._context(block)
+        theme = self._theme(block, context=context)
+        # 完整关联原文已在前缀中时不再重复；较长原文仍作为正文分片保留。
+        text = "\n".join(filter(None, [context if not theme.startswith(context) else "",
+                                       *(span.text for span in block.ocr_spans)]))
         if text.strip():
-            self._text_units(block, text, "figure")
-        else:
+            self._prefixed_units(block, text, theme)
+        elif context:
+            self._text_units(block, theme or context, "figure")
+        if description:
+            prefix = "\n".join(filter(None, ["【视觉模型生成的图片解释，需结合原图核验】", self._theme(block)])) + "\n"
+            budget = self.policy._limit - self.policy._tokens(prefix)
+            if budget < 1:
+                raise ValueError("Token预算不足以标注视觉解释来源")
+            # 分词器不保证可加性，对带前缀的完整片段再次计数。
+            while True:
+                pieces = self.policy._split(description, budget)
+                if all(self.policy._tokens(prefix + piece) <= self.policy._limit for piece in pieces):
+                    break
+                budget -= 1
+                if budget < 1:
+                    raise ValueError("Token预算不足以标注视觉解释来源")
+            for piece in pieces:
+                self._add((block,), prefix + piece, "figure")
+        if not text.strip() and not context and not description:
             self._issue(
                 block,
                 "figure_without_search_text",
@@ -309,17 +369,28 @@ class _Builder:
             if cell.column_header is True and key not in seen_headers:
                 headers.append(cell)
                 seen_headers.add(key)
-        prefix = "\n".join(
-            filter(
-                None,
-                [
-                    "【表格关系未确认：以下保留原始行列文字，字段对应可能不可靠。】"
-                    if block.info.quality_state == "uncertain" else "",
-                    self._context(block),
-                    "表头 " + _cells_text(headers) if headers else "",
-                ],
-            )
+        warning = (
+            "【表格关系未确认：以下保留原始行列文字，字段对应可能不可靠。】"
+            if block.structure_uncertain else ""
         )
+        header = "表头 " + _cells_text(headers) if headers else ""
+
+        def with_theme(theme: str) -> str:
+            return "\n".join(filter(None, [warning, theme, header]))
+
+        # 主题只能使用数据之外的预算，不能挤掉原本可索引的完整行组。
+        base_prefix = with_theme("")
+        groups = tuple(self._table_groups([c for c in cells if c.column_header is not True], base_prefix))
+        lines = [f"[行{start}:{end}] " + _cells_text(group) for start, end, group in groups]
+        indexable = [line for line in lines
+                     if self.policy._tokens("\n".join(filter(None, [base_prefix, line]))) <= self.policy._limit]
+        original_theme = theme = self._theme(block)
+        prefix = with_theme(theme)
+        while theme and any(self.policy._tokens(prefix + "\n" + line) > self.policy._limit for line in indexable):
+            theme = theme[:-1].rstrip()
+            prefix = with_theme(theme)
+        if theme != original_theme:
+            self._issue(block, "table_theme_shortened", "缩短主题前缀，为表头和原始数据行保留预算")
         overview = "\n".join(
             filter(
                 None, [f"表格 行数={block.row_count} 列数={block.column_count}", prefix]
@@ -353,9 +424,7 @@ class _Builder:
                 )
                 pending.clear()
 
-        for row_start, row_end, group in _row_groups(
-            [c for c in cells if c.column_header is not True]
-        ):
+        for row_start, row_end, group in groups:
             line = f"[行{row_start}:{row_end}] " + _cells_text(group)
             candidate = "\n".join(filter(None, [prefix, *pending, line]))
             if self.policy._tokens(candidate) > self.policy._limit:
@@ -375,6 +444,21 @@ class _Builder:
             end = row_end
             pending.append(line)
         flush()
+
+    def _table_groups(self, cells: list[TableCell], prefix: str):
+        """超限跨行组按原跨度投影为行视图，父表单元格保持原样。"""
+        for start, end, group in _row_groups(cells):
+            line = f"[行{start}:{end}] " + _cells_text(group)
+            if end - start > 1 and self.policy._tokens("\n".join(filter(None, [prefix, line]))) > self.policy._limit:
+                anchors = sorted({cell.row_start for cell in group if cell.row_end == cell.row_start + 1})
+                if not anchors:
+                    yield start, end, group
+                for row in anchors:
+                    projected = [cell for cell in group if cell.row_start <= row < cell.row_end]
+                    if projected:
+                        yield row, row + 1, projected
+            else:
+                yield start, end, group
 
 
 def _pages(blocks: tuple[DocumentBlock, ...]) -> tuple[int, ...]:

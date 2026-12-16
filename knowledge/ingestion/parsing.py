@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 import logging
 from pathlib import Path
@@ -14,12 +15,14 @@ from knowledge.ingestion.document_processing import (
     DocumentParseResult,
     DocumentProcessor,
     JsonDocumentStore,
+    ParsedDocument,
     to_parse_result,
 )
 from knowledge.ingestion.quality import (
     PdfQualityError, apply_quality_decisions, assess_document_quality, assess_processing_quality,
 )
 from knowledge.ingestion.document_processing.navigation import navigation_only
+from knowledge.ingestion.document_processing.noise import noise_only
 
 
 PDF_EXTENSIONS = {".pdf"}
@@ -39,11 +42,15 @@ class DocumentParsingService:
     def __init__(
         self, *, pdf_parser: Any, other_parser: Any,
         document_store: JsonDocumentStore, processor: DocumentProcessor,
+        figure_enricher: Callable[[ParsedDocument, JsonDocumentStore], Awaitable[ParsedDocument]] | None = None,
+        context_enricher: Callable[[ParsedDocument, JsonDocumentStore], Awaitable[ParsedDocument]] | None = None,
     ) -> None:
         self._pdf_parser = pdf_parser
         self._other_parser = other_parser
         self._document_store = document_store
         self._processor = processor
+        self._figure_enricher = figure_enricher
+        self._context_enricher = context_enricher
 
     async def parse(self, request: ParseRequest) -> ParseResult:
         normalized = request.normalized()
@@ -95,6 +102,18 @@ class DocumentParsingService:
         await asyncio.to_thread(self._document_store.save, document)
         raw_quality = await asyncio.to_thread(assess_document_quality, document, self._document_store)
         document = apply_quality_decisions(document, raw_quality)
+        if raw_quality.accepted and self._context_enricher is not None:
+            contextual = await self._context_enricher(document, self._document_store)
+            if (contextual.document_id != document.document_id or contextual.source_file != document.source_file
+                    or contextual.source_pdf != document.source_pdf):
+                raise PdfQualityError("图文关联改变了文档来源，拒绝入库")
+            document = contextual
+        if raw_quality.accepted and self._figure_enricher is not None:
+            enriched = await self._figure_enricher(document, self._document_store)
+            if (enriched.document_id != document.document_id
+                    or enriched.source_file != document.source_file or enriched.source_pdf != document.source_pdf):
+                raise PdfQualityError("视觉增强改变了文档来源，拒绝入库")
+            document = enriched
         # 决策先持久化，后续处理失败也不能让回取绕过隔离。
         await asyncio.to_thread(self._document_store.save, document)
         processed = await asyncio.to_thread(self._processor.process, document)
@@ -105,10 +124,12 @@ class DocumentParsingService:
         processed_quality = assess_processing_quality(processed)
         audit = await asyncio.to_thread(self._document_store.load_quality_audit, document.document_id)
         accepted = raw_quality.accepted and processed_quality.accepted
-        skipped = accepted and not processed.units and navigation_only(processed.document)
+        skip_reason = ("navigation_only" if navigation_only(processed.document)
+                       else ("noise_only" if noise_only(processed.document) else None))
+        skipped = accepted and not processed.units and skip_reason is not None
         audit.update(
             status="skipped" if skipped else (raw_quality.status if accepted else "rejected"),
-            skip_reason="navigation_only" if skipped else None,
+            skip_reason=skip_reason if skipped else None,
             source_file=document.source_file,
             final_document_quality=raw_quality.to_dict(),
             final_processing_quality=processed_quality.to_dict(),
@@ -128,7 +149,7 @@ class DocumentParsingService:
         }) for chunk in result.chunks)
         findings = tuple(f"quality:{f.code}:{f.block_id or 'document'}" for f in raw_quality.findings)
         return replace(result, chunks=chunks, warnings=result.warnings + findings,
-                       skip_reason="navigation_only" if skipped else None)
+                       skip_reason=skip_reason if skipped else None)
 
 
 def source_identity(file_path: str, source_root: str | None) -> tuple[str, str | None]:
@@ -167,10 +188,11 @@ def annotate_pdf_adjacency(result: ParseResult) -> ParseResult:
     for index, chunk in enumerate(result.chunks):
         metadata = dict(chunk.metadata)
         metadata["sequence_index"] = index
-        if metadata.get("adjacency_version") != 2:
+        if metadata.get("adjacency_version") != 3:
             # 不再依据剩余Chunk猜测邻接；只有完整Block序列生成的关系有效。
             metadata.pop("previous_chunk_id", None)
             metadata.pop("next_chunk_id", None)
+            metadata.pop("adjacent_table_block_ids_json", None)
         chunks.append(replace(chunk, metadata=metadata))
     return replace(result, chunks=tuple(chunks))
 

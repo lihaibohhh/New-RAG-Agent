@@ -149,6 +149,11 @@ class AgentContext:
         metadata={"description": "工具 observation 的硬截断字符数（避免上下文污染）。"},
     )
 
+    enable_neighbor_context: bool = field(
+        default=True,
+        metadata={"description": "模型输入临时补充一跳正文及完整短表；关闭可对比原始检索。"},
+    )
+
     # -----------------------------
     # 图运行与安全兜底
     # -----------------------------

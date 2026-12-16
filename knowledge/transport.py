@@ -15,12 +15,33 @@ from knowledge.contracts import (
     RetrievalResult,
     StoredChunk,
     TableEvidence,
+    FigureEvidence,
+    PageEvidence,
     WarmupStatus,
 )
 
 
 class _TransportModel(BaseModel):
     model_config = ConfigDict(extra="ignore")
+
+
+class ConversionReadyPayload(_TransportModel):
+    status: Literal["ready"]
+    repair_mode: Literal["baseline", "both"]
+    worker_concurrency: Literal[1]
+
+
+class ConversionTaskPayload(_TransportModel):
+    task_id: str
+    task_status: Literal["pending", "running", "success", "failure"]
+    error_message: str | None = None
+
+
+class ConversionResultPayload(_TransportModel):
+    status: Literal["success"]
+    document: dict[str, Any]
+    repair_audit: dict[str, Any]
+    conversion_seconds: float | None = None
 
 
 class SearchRequest(_TransportModel):
@@ -145,6 +166,69 @@ class TableEvidenceRequest(_TransportModel):
     row_start: int = Field(default=0, ge=0)
     row_end: int | None = Field(default=None, gt=0)
     max_chars: int = Field(default=4000, ge=512, le=16000)
+    page_scope: bool = False
+    row_query: str = Field(default="",max_length=200)
+
+
+class PageEvidenceRequest(_TransportModel):
+    anchor_chunk_id: str = Field(min_length=1,max_length=1024)
+    figure_block_id: str | None = Field(default=None,min_length=1,max_length=2048)
+
+
+class PageEvidencePayload(_TransportModel):
+    block_id: str
+    kind: Literal["table","figure"]
+    source_file: str
+    source_pages: list[int]
+    title: str
+    quality_state: str
+    row_count: int | None = None
+    column_count: int | None = None
+    header_preview: str = ""
+    row_label_preview: str = ""
+
+
+class PageEvidenceResponse(_TransportModel):
+    items: list[PageEvidencePayload] = Field(default_factory=list)
+
+
+class FigureEvidencePayload(_TransportModel):
+    anchor_chunk_id: str
+    document_id: str
+    figure_block_id: str
+    source_file: str
+    source_pages: list[int]
+    asset_id: str
+    sha256: str
+    media_type: Literal["image/png","image/jpeg","image/webp"]
+    image_base64: str = Field(repr=False,max_length=11_184_812)
+    context: str
+    quality_state: str
+
+
+class FigureEvidenceResponse(_TransportModel):
+    model_config = ConfigDict(extra="ignore",hide_input_in_errors=True)
+    item: FigureEvidencePayload | None = None
+
+
+def page_evidence_to_payload(items: tuple[PageEvidence,...]) -> dict[str,Any]:
+    from dataclasses import asdict
+    return PageEvidenceResponse(items=[PageEvidencePayload(**asdict(i)) for i in items]).model_dump(mode="json")
+
+
+def page_evidence_from_payload(payload: Mapping[str,Any]) -> tuple[PageEvidence,...]:
+    return tuple(PageEvidence(**{**i.model_dump(),"source_pages":tuple(i.source_pages)})
+                 for i in _validate(PageEvidenceResponse,payload).items)
+
+
+def figure_evidence_to_payload(item: FigureEvidence | None) -> dict[str,Any]:
+    from dataclasses import asdict
+    return FigureEvidenceResponse(item=FigureEvidencePayload(**asdict(item)) if item else None).model_dump(mode="json")
+
+
+def figure_evidence_from_payload(payload: Mapping[str,Any]) -> FigureEvidence | None:
+    item=_validate(FigureEvidenceResponse,payload).item
+    return FigureEvidence(**{**item.model_dump(),"source_pages":tuple(item.source_pages)}) if item else None
 
 
 class TableEvidencePayload(_TransportModel):
@@ -486,6 +570,13 @@ __all__ = [
     "SearchRequest",
     "StoredChunkPayload",
     "TableEvidenceRequest",
+    "PageEvidenceRequest",
+    "PageEvidenceResponse",
+    "FigureEvidenceResponse",
+    "page_evidence_to_payload",
+    "page_evidence_from_payload",
+    "figure_evidence_to_payload",
+    "figure_evidence_from_payload",
     "TableEvidenceResponse",
     "table_evidence_from_payload",
     "table_evidence_to_payload",

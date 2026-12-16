@@ -1,0 +1,26 @@
+{
+  "version":1,
+  "scope":"frozen-page evidence-to-single-answer evaluation, not full ReAct success rate",
+  "cases":[
+    {"id":"q01","target":"t_mag_supply","sample":"magnesium","query":"镁行业深度报告预计2026E全球镁合金供给是多少？请说明单位。","terms":[["90"],["万吨"]]},
+    {"id":"q02","target":"t_mag_robot","sample":"magnesium","query":"全球工业机器人镁合金需求预测表中，2027E全球工业机器人装机量和镁合金需求量分别是多少？","terms":[["73.4"],["万台"],["0.73"],["万吨"]]},
+    {"id":"q03","target":"t_mag_material","sample":"magnesium","query":"镁铝建筑模板对比表中，镁模板和铝模板抗拉强度各是多少？","terms":[["250"],["300"],["MPa","兆帕"]]},
+    {"id":"q04","target":"t_property_land","sample":"property","query":"2025年1—11月住宅用地成交情况表中，一线城市成交面积同比是多少？","terms":[["38.58%"]]},
+    {"id":"q05","target":"t_property_crland","sample":"property","query":"华润置地业绩预测和估值表中，2026E每股收益EPS是多少元？","terms":[["3.94"],["元"]]},
+    {"id":"q06","target":"t_power_mix","sample":"power","query":"美国过去5年发电结构表中，2024年天然气占比是多少？","terms":[["42.6%"]]},
+    {"id":"q07","target":"t_power_outages","sample":"power","query":"请按美国电网停电情况表的原始读数回答2024年SAIDI，不使用正文四舍五入后的数值，并给出单位。","terms":[["662.6"],["分钟"]]},
+    {"id":"q08","target":"t_power_ai","sample":"power","query":"美国电力缺口测算表预计2030E的AI算力累计值是多少GW？","terms":[["153"],["GW","吉瓦"]]},
+    {"id":"q09","target":"t_power_siemens","sample":"power","query":"西门子燃气轮机订单表中，26Q1财年新增订单台数和累计在手订单GW分别是多少？","terms":[["102"],["80"],["GW","吉瓦"]]},
+    {"id":"q10","target":"t_power_siemens","sample":"power","query":"西门子燃气轮机订单表披露的25Q4财年新增订单台数是多少？若对应单元格空白请明确未披露，不能从GW换算或用GE数据代替。","unknown":true},
+    {"id":"q11","sample":"duolingo","query":"多邻国25Q2事件点评披露的当季收入和经调整EBITDA利润率分别是多少？","terms":[["2.52"],["亿美元"],["31.2%"]]},
+    {"id":"q12","sample":"duolingo","query":"这份多邻国25Q2事件点评材料是否披露了2025Q3的付费用户数量？若未披露请明确无法确认，不得用25Q2数据替代。","unknown":true},
+    {"id":"q13","sample":"medical","query":"医疗服务及消费医疗中报总结披露2026年上半年医疗服务板块收入及同比增速是多少？注意亿元与百万元的区别。","terms":[["453.65"],["亿元"],["2%"]]},
+    {"id":"q14","sample":"logistics","query":"2025中国跨境电商物流行业研究材料中，2024年跨境电商物流市场规模和同比增速分别是多少？","terms":[["2.8","2.80"],["万亿元"],["4.1%"]]},
+    {"id":"q15","target":"f_vera","sample":"vera","query":"一年行业表现图中的红色和蓝色曲线分别代表什么？资料来源是什么？只根据材料，不按图例顺序猜颜色。","terms":[["红"],["电子"],["蓝"],["沪深300"],["聚源"]]},
+    {"id":"q16","target":"f_property_land","sample":"property","query":"华润置地公司新增土储建面图中，柱形的指标和单位是什么，折线及右轴表示什么？","terms":[["新增土地储备","新增土储"],["万平米","万平方米"],["同比","YOY"]]},
+    {"id":"q17","target":"f_power_load_compare","sample":"power","query":"中美尖峰负荷对比图中，蓝色柱、红色柱、绿色线分别代表什么指标？","terms":[["蓝"],["总装机容量"],["红"],["尖峰负荷"],["绿"],["尖峰负荷率"]]},
+    {"id":"q18","target":"f_mag_metal_output","sample":"magnesium","query":"只根据2025年全球镁锭产量占比情况这张饼图本身，是否能确认产量的量纲单位？不能借用旁边另一张图的单位。若图内未注明请明确无法确认。","unknown":true},
+    {"id":"q19","target":"f_medical_table","sample":"medical","query":"医疗服务报告的板块业绩拆解图表，括号内标注的金额单位是什么？","terms":[["百万元"]]},
+    {"id":"q20","target":"f_property_res_complete","sample":"property","query":"中国住宅竣工面积及同比变化图中，柱形和折线分别是什么指标、对应哪侧坐标轴和单位？不要混用房屋或新开工图。","terms":[["住宅竣工"],["万㎡","万平方米"],["左"],["右"],["同比"],["百分比","%"]]}
+  ]
+}

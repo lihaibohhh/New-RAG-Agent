@@ -119,6 +119,12 @@ Compose 默认关闭 Redis 的 RDB/AOF 持久化；容器重启后不应依赖�
 
 Docling 只参与解析和建库，不参与日常在线查询。
 
+默认 `ingestion` profile 已统一使用建库模块的完整修复转换。模型继续运行在原有
+`docling` 容器，HTTP 入口为 `knowledge.server:create_docling_app`；转换、修复和任务管理
+均归 `knowledge/ingestion/`。不存在另一份修复服务部署，容器地址和端口保持 `docling:5001`。
+代码更新后需重新创建该容器才会使用新入口；此操作不会自动重建已有知识索引。
+若设置 `DOCLING_API_KEY`，本机调用 `/ready` 时也需提供对应的 `X-Api-Key` 请求头。
+
 ```env
 DOCLING_ENABLED=true
 DOCLING_PARSER_MODE=auto
@@ -135,7 +141,7 @@ Compose将证据固定到`/app/data/knowledge/evidence`，已有`./data/knowledg
 `DOCLING_PARSER_MODE=local`表示先Local，启用Docling后仍可整篇质量接管。批次是否因隔离文件停止由`RAG_INGESTION_FAIL_FAST`控制。
 候选快照和准入报告保存在证据目录的assets/quality中，未通过文件不产生成功哈希记录。
 切换代码不会自动重处理未变文件；统一重建需配套新的证据目录、Chunk库、向量库和哈希清单，具体边界见
-[建库处理包](../knowledge/ingestion/document_processing/README.md)。
+[建库模块](../knowledge/ingestion/README.md)。
 
 启动服务：
 

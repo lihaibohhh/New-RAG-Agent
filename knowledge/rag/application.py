@@ -24,6 +24,7 @@ from knowledge.rag.contracts import (
     RerankerPort,
     RetrievalRequest,
     SemanticCachePort,
+    TitleEvidenceResolverPort,
     VectorCandidateRetrieverPort,
 )
 
@@ -47,6 +48,7 @@ class RetrievalApplicationService:
         rerank_top_n: int = 5,
         reranker_batch_size: int = 1,
         device: str = "unknown",
+        title_evidence_resolver: TitleEvidenceResolverPort | None = None,
     ) -> None:
         self._cache = cache
         self._vector = vector_retriever
@@ -59,6 +61,7 @@ class RetrievalApplicationService:
         self._rerank_top_n = max(1, min(int(rerank_top_n), 20))
         self._reranker_batch_size = max(1, int(reranker_batch_size))
         self._device = str(device or "unknown")
+        self._title_evidence = title_evidence_resolver
 
     async def search(
         self,
@@ -121,6 +124,12 @@ class RetrievalApplicationService:
             top_n=max(request.top_k, self._rerank_top_n),
         )
         timings["rerank"] = round(time.perf_counter() - stage_started, 4)
+        if self._title_evidence is not None:
+            stage_started = time.perf_counter()
+            documents = await self._title_evidence.resolve(
+                request.query, documents, top_k=request.top_k, filters=request.filters,
+            )
+            timings["title_evidence"] = round(time.perf_counter() - stage_started, 4)
         if cache_enabled:
             stage_started = time.perf_counter()
             await self._cache.set(
@@ -176,7 +185,14 @@ class RetrievalApplicationService:
             )
         else:
             reranked = []
+        rerank_elapsed = round(time.perf_counter() - rerank_started, 4)
+        evidence_started = time.perf_counter()
         final_documents = reranked[: request.top_k]
+        if self._title_evidence is not None:
+            final_documents = await self._title_evidence.resolve(
+                request.query, reranked[: max(request.top_k, self._rerank_top_n)],
+                top_k=request.top_k, filters=request.filters,
+            )
         stages = {
             "bm25": self._snapshots(trace.bm25_candidates),
             "vector": self._snapshots(trace.vector_candidates),
@@ -186,9 +202,12 @@ class RetrievalApplicationService:
             "reranked": self._snapshots(reranked),
             "final": self._snapshots(final_documents),
         }
+        if self._title_evidence is not None:
+            stages["before_title_evidence"] = self._snapshots(reranked[: request.top_k])
         timings = {
             **trace.timings,
-            "reranker": round(time.perf_counter() - rerank_started, 4),
+            "reranker": rerank_elapsed,
+            "title_evidence": round(time.perf_counter() - evidence_started, 4),
             "evaluation_total": round(time.perf_counter() - total_started, 4),
         }
         return EvaluationRetrievalResult(

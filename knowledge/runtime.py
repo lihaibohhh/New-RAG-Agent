@@ -11,7 +11,7 @@ from knowledge.foundation.embedding import EmbeddingProviderAdapter
 from knowledge.ingestion.runtime import LocalIngestionService
 from knowledge.rag.runtime import LocalRagService
 from knowledge.services import IngestionService, RagService
-from knowledge.settings import KnowledgeSettings, SharedSettings
+from knowledge.settings import DoclingConversionSettings, KnowledgeSettings, SharedSettings
 
 
 logger = logging.getLogger(__name__)
@@ -143,9 +143,17 @@ def create_knowledge_services(config: KnowledgeSettings) -> KnowledgeServices:
     return KnowledgeServices(config)
 
 
+def create_docling_conversion(config: DoclingConversionSettings, *, runner: Any = None) -> Any:
+    """将 HTTP 转换入口连接到建库拥有的转换生命周期。"""
+    from knowledge.ingestion.runtime import create_docling_conversion as create
+
+    return create(config, runner=runner)
+
+
 __all__ = [
     "KnowledgeServices",
     "SharedKnowledgeResources",
     "create_knowledge_services",
+    "create_docling_conversion",
     "resolve_runtime_device",
 ]

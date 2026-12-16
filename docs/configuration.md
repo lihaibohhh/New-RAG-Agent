@@ -88,6 +88,7 @@ L0 也已经受固定记忆上限约束：默认每轮最多 3 条 RAG 摘录、
 | `CONSECUTIVE_FAILURE_THRESHOLD` | RAG 连续返回无有效内容后主动终止的阈值 |
 | `RECURSION_LIMIT` | LangGraph 图步骤的最后安全熔断 |
 | `MAX_TOOL_OUTPUT_CHARS` | 工具进入 State 前的信封/正文限幅，优先保留协议与来源；极小预算仍需最小错误信封 |
+| `ENABLE_NEIGHBOR_CONTEXT` | 默认 `true`；模型输入临时补充可靠的一跳正文及完整短表，可关闭做对照；不关闭同轮原始命中去重 |
 
 工具配额规则：
 
@@ -178,12 +179,30 @@ URL 时应直接启动失败，不会静默打开本地 Chroma。
 `RAG_RERANK_TOP_N` 是服务内部重排保留数，不是 Agent 返回数；Agent 工具目前固定请求
 Top-3。缓存只写入其中分数合格的项，命中可以少于 3，不会补检索。按 ID 读取返回完整正文；
 邻居只在临时模型输入中追加，仍受总输入预算约束，不受入 State 的工具限幅二次处理。
+同一用户轮次共享最多 6 个正文邻居、2 张短表及 16000 字符的补充额度；每张短表含来源最多
+1200 字符，部分表格或长表不自动续读。读取只信任 version 3 的同文档/章节关系，正文要求
+反向引用和不超过 1 页的顺序页距。预算投影先保留原始命中；补充不足时省略，不牺牲命中正文。
+调整本开关或输入预算不需要重建知识库；更新关系生成规则需要重新写入元数据，旧版引用不会在查询时自动升级。
 
 `KNOWLEDGE_SERVICE_TIMEOUT` 默认 150 秒，同时用于 Knowledge HTTP 客户端和 Agent RAG
 工具等待预算；它不是仅重排阶段的超时。RAG 适配器不自动重试超时，`TOOL_TIMEOUT`
 表示调用方终止等待，不保证服务端或线程中的计算已经结束。详见[部署排障](deployment.md)。
 
 ## Docling 与离线模型
+
+默认 Compose 的 `docling` 进程固定运行建库模块拥有的完整修复转换，地址仍为
+`http://docling:5001`（宿主机访问使用下列本机地址）。HTTP 入口复用
+`knowledge.server:create_docling_app`，任务、转换、跨行匹配、列校正和图片候选实现均在
+`knowledge/ingestion/`。不再配置第二套修复服务、5002 端口或 `DOCLING_REPAIR_*` 开关。
+`DOCLING_API_KEY` 同时供转换进程鉴权及建库客户端使用；健康检查也使用该密钥。
+转换进程固定版本、串行子进程推理，每次上传最多 50MiB、每个页段最多 50 页，任务最长
+3600 秒，最多 4 个活动/等待任务。`baseline` 只由验证脚本显式选择，不是生产回退路径。
+转换子进程默认 `DOCLING_INFERENCE_COMPILE_TORCH_MODELS=false`，直接运行相同模型，
+避免短页段反复承担 Torch 编译路径的开销；不关闭 OCR、表格结构、标题层级或图表修复。
+需要对照编译执行时可显式设为 `true`；这是转换服务进程配置，修改后需重建其容器配置。
+图片拆分关联失败时，同一任务最多从原 PDF 重做一次，仅禁用自定义父子候选筛选，继续执行表格修复；
+这不等于切换到 `baseline` 或 Local。原有页段提交重试是另一层有界重试。无需新增环境开关；
+修复审计的 `picture_fallback` 及解析诊断说明该页段已采用原生图块，恢复过程仍受任务总时限约束。
 
 ```env
 DOCLING_ENABLED=false
@@ -209,3 +228,42 @@ SHA256、字节数和离线回退根目录；服务运行时优先使用配置�
 `DOCLING_STRICT_MODE`仅控制服务就绪预检，不能放宽质量准入或允许失败Local回填。
 这些参数只影响之后的解析任务，已有文档需要重新入库才会生效。完整阈值以
 [.env.example](../.env.example) 为准。
+
+## 可选图片视觉增强
+
+该配置属于 Knowledge 建库服务，独立于 Agent 对话模型及其密钥。默认关闭；开启后将选中图块的上下文阅读视图及关联原文发往指定模型，产生模型调用成本。每篇文档按现有顺序最多尝试 6 张图，失败也计数，逐图顺序执行，不自动重试。
+
+```env
+INGESTION_VISION_ENABLED=false
+INGESTION_VISION_BASE_URL=https://api.deepseek.com
+INGESTION_VISION_MODEL=deepseek-flash
+INGESTION_VISION_API_KEY=
+INGESTION_VISION_TIMEOUT=60
+INGESTION_VISION_MAX_TOKENS=1024
+INGESTION_VISION_MAX_FIGURES=6
+INGESTION_VISION_THINKING_MODE=disabled
+```
+
+接口须支持带 `image_url` 的 Chat Completions、JSON 对象输出和完整结束标记。`BASE_URL` 填接口前缀，不包含 `/chat/completions`。本地视觉服务可填 `http://127.0.0.1:8001/v1` 及其模型名；容器内访问宿主机时改用实际可达地址。
+
+`THINKING_MODE=disabled`发送DeepSeek的`thinking`参数，适合短摘要预算；其他不支持此扩展的服务使用`provider_default`，请求中不会携带该扩展。代码默认保留供应商行为，因此使用DeepSeek时建议显式设置上面的关闭配置。
+
+仅处理有图像资产、未隔离且非目录/页眉页脚的图片。原图和 OCR 保留，生成解释单独保存，检索文本逐片标注模型来源；标识或装饰分类不生成图片检索入口。失败、截断和不合法 JSON 回退原有 OCR/关联文本，并在解析 warnings 中记录；没有 OCR 的失败图片仍可能没有检索入口。每个资产限制 8MiB，目前支持 PNG/JPEG/WebP。更换模型或配置只影响新解析，现有索引不会自动更新。完整结果与边界见[验证记录](figure-vision-validation-2026-12-14.md)。
+
+图文关联独立于视觉API开关：正式组装在质检后、视觉增强前补充保守的同页关联，并从校验指纹的原PDF生成阅读视图。原生引用优先，版面关联保留文字ID、关系和依据，标记为待核验。单独页脚来源仅经明确来源标记识别后进入图块上下文，不恢复其独立索引。远处来源只传文字，不据此截取整页；两栏同排子图有独立标题时可依据标题分界调整阅读范围，原始裁图仍保留。详见[图文关联验证](figure-context-validation-2026-12-14.md)。
+
+## Agent按问题读取图表
+
+`read_internal_evidence`通过Knowledge HTTP端口读取已命中页内的图表，支持目录、目标数据行及原图核验。目录和目标行默认可用，原图视觉调用使用独立配置，与`INGESTION_VISION_*`建库摘要开关分开：
+
+```text
+FIGURE_READER_ENABLED=false
+FIGURE_READER_BASE_URL=https://api.deepseek.com
+FIGURE_READER_MODEL=deepseek-flash
+FIGURE_READER_API_KEY=
+FIGURE_READER_TIMEOUT=60
+FIGURE_READER_MAX_TOKENS=1200
+FIGURE_READER_THINKING_MODE=disabled
+```
+
+启用需显式设置`ENABLED=true`和对应视觉服务密钥；不自动复用其他API密钥。本地兼容视觉服务可更换地址和模型并设置`THINKING_MODE=provider_default`。工具共享RAG/总工具预算，收费请求不自动重试，原图不进入聊天Checkpoint；辅助视觉用量保留在工具`meta.vision`，尚未并入主模型汇总。完整接口、部署前提与验收边界见[图表读取闭环](evidence-reading-loop-2026-12-14.md)。

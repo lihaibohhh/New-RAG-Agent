@@ -11,13 +11,20 @@ from knowledge.contracts import (
     RetrievalResult,
     StoredChunk,
     TableEvidence,
+    PageEvidence,
+    FigureEvidence,
 )
 
 
 class RagService(Protocol):
+    async def list_page_evidence(self, anchor_chunk_id: str) -> tuple[PageEvidence, ...]: ...
+
+    async def read_figure_evidence(self, anchor_chunk_id: str, figure_block_id: str) -> FigureEvidence | None: ...
+
     async def read_table_evidence(
         self, anchor_chunk_id: str, *, table_block_id: str | None = None,
         row_start: int = 0, row_end: int | None = None, max_chars: int = 4000,
+        page_scope: bool = False, row_query: str = "",
     ) -> tuple[TableEvidence, ...]: ...
 
     async def get_chunks_by_ids(self, chunk_ids: list[str] | tuple[str, ...]) -> tuple[StoredChunk, ...]: ...
