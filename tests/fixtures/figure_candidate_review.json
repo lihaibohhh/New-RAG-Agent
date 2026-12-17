@@ -1,0 +1,126 @@
+{
+  "reviewed_on": "2026-12-17",
+  "source": "user_feedback",
+  "policy_version": "figure-selection-v2",
+  "cases": [
+    {
+      "id": "V001",
+      "source_file": "互联网电商/2026年中国跨境电商ERP行业研究报告.pdf",
+      "page": 5,
+      "bbox": [
+        0.04082770744959514,
+        0.1987291830557364,
+        0.3627591768900553,
+        0.5007296526873554
+      ],
+      "label": "business",
+      "user_decision": "text_sufficient",
+      "comment": "",
+      "title": "全球 GDP （ 2020-2025 年）",
+      "ocr": "单位：万亿美元\n86.2\n98.4\n102.7\n107.2\n111.6\n118.2\n2020\n2021\n2022\n2023\n2024\n2025",
+      "expected_paid": false
+    },
+    {
+      "id": "V002",
+      "source_file": "互联网电商/2026年中国跨境电商ERP行业研究报告.pdf",
+      "page": 33,
+      "bbox": [
+        0.03157625397046407,
+        0.19626700789840132,
+        0.2615869681040446,
+        0.5248343573676215
+      ],
+      "label": "business",
+      "user_decision": "needs_vision",
+      "comment": "已有文字，无法找回该图",
+      "title": "多平台全域布局",
+      "ocr": "跨境卖家平均运营平台数量（个）\n~2\n~4\n2023\n年\n2025\n年",
+      "expected_paid": false
+    },
+    {
+      "id": "V003",
+      "source_file": "互联网电商/2026年中国跨境电商ERP行业研究报告.pdf",
+      "page": 34,
+      "bbox": [
+        0.7703304290771484,
+        0.34544641000253185,
+        0.9663561503092448,
+        0.5293871844256366
+      ],
+      "label": "noise",
+      "user_decision": "noise",
+      "comment": "",
+      "title": "家具、汽配等",
+      "ocr": "",
+      "expected_paid": false
+    },
+    {
+      "id": "V004",
+      "source_file": "互联网电商/2026年中国跨境电商ERP行业研究报告.pdf",
+      "page": 11,
+      "bbox": [
+        0.7537904103597005,
+        0.6474377102322049,
+        0.8767357508341471,
+        0.8925732647931134
+      ],
+      "label": "noise",
+      "user_decision": "noise",
+      "comment": "",
+      "title": "",
+      "ocr": "产品\n创新\n数智化\n商业\n转化\n心智\n影响\n品牌综合势能",
+      "expected_paid": false
+    },
+    {
+      "id": "V005",
+      "source_file": "互联网电商/2026年中国跨境电商ERP行业研究报告.pdf",
+      "page": 16,
+      "bbox": [
+        0.030197304487228394,
+        0.4214606956199363,
+        0.11395290692647299,
+        0.597792222764757
+      ],
+      "label": "noise",
+      "user_decision": "noise",
+      "comment": "",
+      "title": "",
+      "ocr": "产品性价比 需求增加\n02",
+      "expected_paid": false
+    },
+    {
+      "id": "V006",
+      "source_file": "互联网电商/2026年中国跨境电商ERP行业研究报告.pdf",
+      "page": 34,
+      "bbox": [
+        0.030980892976125083,
+        0.2914934511537905,
+        0.2126864751180013,
+        0.9051621048538773
+      ],
+      "label": "noise",
+      "user_decision": "noise",
+      "comment": "",
+      "title": "",
+      "ocr": "业 务 复 杂 度\n高\n低\n头部\n腰部\n3\n尾部",
+      "expected_paid": false
+    },
+    {
+      "id": "V007",
+      "source_file": "互联网电商/2026年中国跨境电商ERP行业研究报告.pdf",
+      "page": 41,
+      "bbox": [
+        0.04328818718592326,
+        0.20903826113100404,
+        0.36587117513020834,
+        0.7504813865379051
+      ],
+      "label": "business",
+      "user_decision": "text_sufficient",
+      "comment": "",
+      "title": "",
+      "ocr": "平台数量\n系\n统\n数\n量\n少\n多\n多\n多\n1\n2\n3\n终",
+      "expected_paid": false
+    }
+  ]
+}

@@ -79,12 +79,27 @@ class RerankerSettings(_FrozenSettings):
     debug: bool = False
 
 
+class ImageEvidenceSettings(_FrozenSettings):
+    """按需图片渲染及独立 Redis 图片缓存的资源预算。"""
+
+    cache_url: str = Field(default="", repr=False)
+    cache_ttl: int = Field(default=900, ge=1)
+    workers: int = Field(default=2, ge=1, le=8)
+    max_pending: int = Field(default=16, ge=1, le=128)
+    timeout: float = Field(default=20.0, gt=0, le=120, allow_inf_nan=False)
+    dpi: int = Field(default=144, ge=72, le=300)
+    max_edge: int = Field(default=2400, ge=256, le=4096)
+    max_pixels: int = Field(default=6_000_000, ge=65_536, le=24_000_000)
+    max_bytes: int = Field(default=8 * 1024 * 1024, ge=1024, le=8 * 1024 * 1024)
+
+
 class RagSettings(_FrozenSettings):
     """在线 RAG 检索的全部参数。"""
 
     tuning: RagTuningSettings = Field(default_factory=RagTuningSettings)
     redis: RedisSettings = Field(default_factory=RedisSettings)
     reranker: RerankerSettings = Field(default_factory=RerankerSettings)
+    images: ImageEvidenceSettings = Field(default_factory=ImageEvidenceSettings)
 
 
 class IngestionBatchSettings(_FrozenSettings):
@@ -160,6 +175,7 @@ class FigureVisionSettings(_FrozenSettings):
     timeout: float = Field(default=60, gt=0, allow_inf_nan=False)
     max_tokens: int = Field(default=1024, ge=128, le=8192)
     max_figures_per_document: int = Field(default=6, ge=1, le=100)
+    schema_retries: int = Field(default=1, ge=0, le=1)
     thinking_mode: Literal["provider_default", "disabled"] = "provider_default"
 
 
@@ -169,6 +185,7 @@ class IngestionSettings(_FrozenSettings):
     batch: IngestionBatchSettings = Field(default_factory=IngestionBatchSettings)
     docling: DoclingSettings = Field(default_factory=DoclingSettings)
     figure_vision: FigureVisionSettings = Field(default_factory=FigureVisionSettings)
+    image_storage: Literal["deferred", "eager"] = "deferred"
     hash_record_path: str = Field(
         default="./chroma_db/file_hashes.json",
         min_length=1,
@@ -257,6 +274,17 @@ class KnowledgeSettings(_FrozenSettings):
                 ),
             ),
             rag=RagSettings(
+                images=ImageEvidenceSettings(
+                    cache_url=source.get("IMAGE_CACHE_REDIS_URL", ""),
+                    cache_ttl=_env(source, "IMAGE_CACHE_TTL", 900),
+                    workers=_env(source, "IMAGE_RENDER_WORKERS", 2),
+                    max_pending=_env(source, "IMAGE_RENDER_MAX_PENDING", 16),
+                    timeout=_env(source, "IMAGE_RENDER_TIMEOUT", 20.0),
+                    dpi=_env(source, "IMAGE_RENDER_DPI", 144),
+                    max_edge=_env(source, "IMAGE_RENDER_MAX_EDGE", 2400),
+                    max_pixels=_env(source, "IMAGE_RENDER_MAX_PIXELS", 6_000_000),
+                    max_bytes=_env(source, "IMAGE_RENDER_MAX_BYTES", 8 * 1024 * 1024),
+                ),
                 tuning=RagTuningSettings(
                     max_content_chars=_env(source, "RAG_MAX_CONTENT_CHARS", 800),
                     rerank_candidates=_optional_env(source, "RAG_RERANK_CANDIDATES"),
@@ -322,6 +350,7 @@ class KnowledgeSettings(_FrozenSettings):
                 ),
             ),
             ingestion=IngestionSettings(
+                image_storage=source.get("INGESTION_IMAGE_STORAGE", "deferred"),
                 batch=IngestionBatchSettings(
                     max_pdf_pages=max_pdf_pages,
                     batch_size=_env(source, "RAG_INGESTION_BATCH_SIZE", 1_000),
@@ -418,6 +447,7 @@ class KnowledgeSettings(_FrozenSettings):
                     timeout=_env(source, "INGESTION_VISION_TIMEOUT", 60.0),
                     max_tokens=_env(source, "INGESTION_VISION_MAX_TOKENS", 1024),
                     max_figures_per_document=_env(source, "INGESTION_VISION_MAX_FIGURES", 6),
+                    schema_retries=_env(source, "INGESTION_VISION_SCHEMA_RETRIES", 1),
                     thinking_mode=source.get("INGESTION_VISION_THINKING_MODE", "provider_default"),
                 ),
                 evidence_store_path=_env_path(
@@ -518,6 +548,7 @@ def _env_path(
 
 
 __all__ = [
+    "ImageEvidenceSettings",
     "DoclingSettings",
     "IngestionBatchSettings",
     "IngestionSettings",

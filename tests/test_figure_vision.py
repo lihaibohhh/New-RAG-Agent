@@ -45,6 +45,7 @@ def reply(*, kind="chart", summary="新能源占比逐年上升", finish="stop")
 
 
 def enricher(handler, **kwargs):
+    kwargs.setdefault("schema_retries", 0)
     return FigureVisionEnricher(FigureVisionSettings(
         enabled=True, base_url="https://vision.test/v1", model="fake-vision", api_key="fake-secret", **kwargs,
     ), transport=httpx.MockTransport(handler))
@@ -75,6 +76,12 @@ async def test_picture_evidence_roundtrip_and_generated_labels_survive_chunk_spl
     assert store.load(doc.document_id) == enhanced
     assert await adapter.enrich(enhanced, store) == enhanced
     assert len(calls) == 1
+    stale = replace(enhanced, blocks=(enhanced.blocks[0], replace(
+        enhanced.blocks[1], vision=replace(enhanced.blocks[1].vision, prompt_version="previous-version"),
+    )))
+    refreshed = await adapter.enrich(stale, store)
+    assert len(calls) == 2
+    assert refreshed.blocks[1].vision.prompt_version == enhanced.blocks[1].vision.prompt_version
     result = to_parse_result(DocumentProcessor(count_tokens=len, max_tokens=90).process(enhanced))
     assert any(c.doc_type == "image" and c.metadata["vision_generated"] is False for c in result.chunks)
     generated = [c for c in result.chunks if "新能源" in c.content]
@@ -89,7 +96,7 @@ async def test_picture_evidence_roundtrip_and_generated_labels_survive_chunk_spl
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["timeout", "http", "json", "truncated", "schema", "wrong_field"])
+@pytest.mark.parametrize("failure", ["timeout", "http", "json", "truncated", "schema", "wrong_field", "missing_uncertainties"])
 async def test_single_image_failure_keeps_ocr_and_does_not_leak_error_body(tmp_path, caplog, failure):
     _, store, doc = sample(tmp_path)
 
@@ -105,6 +112,8 @@ async def test_single_image_failure_keeps_ocr_and_does_not_leak_error_body(tmp_p
             payload["choices"][0]["message"]["content"] = '{"kind":[],"summary":"x"}'
         if failure == "wrong_field":
             payload["choices"][0]["message"]["content"] = '{"type":"chart_object","summary":"x","uncertainties":[]}'
+        if failure == "missing_uncertainties":
+            payload["choices"][0]["message"]["content"] = '{"kind":"chart","summary":"x"}'
         return httpx.Response(200, json=payload)
 
     enhanced = await enricher(handler).enrich(doc, store)
@@ -118,6 +127,10 @@ async def test_single_image_failure_keeps_ocr_and_does_not_leak_error_body(tmp_p
         assert enhanced.warnings[0].endswith(":invalid_kind")
         record = store.load_quality_audit(doc.document_id)["figure_vision_responses"][0]
         assert record["status"] == "invalid" and record["error_code"] == "invalid_kind"
+    if failure == "missing_uncertainties":
+        assert enhanced.warnings[0].endswith(":invalid_uncertainties")
+        record = store.load_quality_audit(doc.document_id)["figure_vision_responses"][0]
+        assert record["status"] == "invalid" and record["error_code"] == "invalid_uncertainties"
     assert "sensitive-provider-error" not in caplog.text
     result = DocumentProcessor(count_tokens=len).process(enhanced)
     assert any("原始OCR" in unit.content for unit in result.units)
@@ -197,3 +210,39 @@ async def test_thinking_disabled_is_explicitly_configurable(tmp_path):
         return httpx.Response(200, json=reply())
     result = await enricher(handler, thinking_mode="disabled").enrich(doc, store)
     assert result.blocks[1].vision is not None
+
+
+@pytest.mark.asyncio
+async def test_schema_retry_is_bounded_and_preserves_invalid_response(tmp_path):
+    _, store, doc = sample(tmp_path)
+    calls = []
+
+    def handler(request):
+        calls.append(json.loads(request.content))
+        if len(calls) == 1:
+            payload = reply()
+            payload["choices"][0]["message"]["content"] = '{"kind":"chart","summary":"趋势图"}'
+            return httpx.Response(200, json=payload)
+        assert "invalid_uncertainties" in calls[1]["messages"][1]["content"][0]["text"]
+        return httpx.Response(200, json=reply())
+
+    enhanced = await enricher(handler, schema_retries=1).enrich(doc, store)
+    assert len(calls) == 2 and enhanced.blocks[1].vision is not None
+    audit = store.load_quality_audit(doc.document_id)["figure_vision_responses"]
+    assert [r["status"] for r in audit] == ["invalid", "valid"]
+
+
+@pytest.mark.asyncio
+async def test_schema_retry_stops_after_second_invalid_response(tmp_path):
+    _, store, doc = sample(tmp_path)
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        payload = reply()
+        payload["choices"][0]["message"]["content"] = '{"kind":"chart","summary":"趋势图"}'
+        return httpx.Response(200, json=payload)
+
+    enhanced = await enricher(handler, schema_retries=1).enrich(doc, store)
+    assert len(calls) == 2 and enhanced.blocks[1].vision is None
+    assert len(store.load_quality_audit(doc.document_id)["figure_vision_responses"]) == 2

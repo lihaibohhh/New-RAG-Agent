@@ -67,12 +67,69 @@ def _area(box: tuple[float, float, float, float]) -> float:
     return (box[2] - box[0]) * (box[3] - box[1])
 
 
+def repair_figure_context(document: ParsedDocument) -> ParsedDocument:
+    """纠正来源的关系类型，并释放错挂在边缘小标识上的异位图题。"""
+    document.validate()
+    by_id = {b.info.block_id: b for b in document.blocks}
+    blocks = []
+    for block in document.blocks:
+        if not isinstance(block, FigureBlock):
+            blocks.append(block)
+            continue
+        links = {link.text_id: link for link in block.context_links}
+        for identifier in (*block.context.title_ids, *block.context.text_ids):
+            links.setdefault(identifier, FigureContextLink(
+                identifier, "title" if identifier in block.context.title_ids else "note",
+                "layout" if identifier in block.context.layout_ids else "native",
+            ))
+        released, reclassified = [], []
+        region = _region(block)
+        for identifier, link in tuple(links.items()):
+            text = by_id[identifier]
+            if _SOURCE.match(text.text):
+                if link.relation != "source":
+                    reclassified.append(identifier)
+                    links[identifier] = replace(link, relation="source")
+                continue
+            tr = _region(text)
+            if (link.relation == "title" and caption_parts(text.text) and region and tr
+                    and region.page == tr.page and _area(region.bbox) <= .025
+                    and (region.bbox[3] <= .12 or region.bbox[1] >= .88)
+                    and tr.bbox[1] >= region.bbox[3] and tr.bbox[1] - region.bbox[3] <= .04):
+                targets = [other for other in document.blocks if isinstance(other, FigureBlock)
+                           and other.info.block_id != block.info.block_id and _region(other)
+                           and other.info.quality_state != "excluded" and other.info.role not in {"furniture", "toc"}
+                           and not suppression_reason(other)
+                           and _region(other).page == tr.page and _area(_region(other).bbox) >= .02
+                           and 0 <= _region(other).bbox[1] - tr.bbox[3] <= .12
+                           and max(tr.bbox[0], _region(other).bbox[0]) < min(tr.bbox[2], _region(other).bbox[2])]
+                if len(targets) != 1:
+                    continue
+                # 只释放狭小页边标识的下方图题；普通图块的原生引用仍优先。
+                released.append(identifier)
+                del links[identifier]
+        if released or reclassified:
+            issues = tuple(dict.fromkeys((*block.info.issues,
+                *("figure_context:caption_released:" + i for i in released),
+                *("figure_context:source_reclassified:" + i for i in reclassified))))
+            block = replace(block, info=replace(block.info, issues=issues), context_view=None)
+        context = RelatedContext(
+            tuple(i for i, link in links.items() if link.relation != "title"),
+            tuple(i for i, link in links.items() if link.relation == "title"),
+            tuple(i for i in block.context.layout_ids if i in links),
+        )
+        blocks.append(replace(block, context=context, context_links=tuple(links.values())))
+    result = replace(document, blocks=tuple(blocks))
+    result.validate()
+    return result
+
+
 def associate_chart_context(document: ParsedDocument) -> ParsedDocument:
     """为表格补充唯一的同页短题注，并为图表保留同页章节原文。"""
     document.validate()
     owners = [b for b in document.blocks if isinstance(b, (TableBlock, FigureBlock))
               and _region(b) and b.info.role not in {"toc", "furniture"}
-              and b.info.quality_state != "excluded"]
+              and b.info.quality_state != "excluded" and not suppression_reason(b)]
     owner_ids = {b.info.block_id for b in owners}
     texts = [b for b in document.blocks if isinstance(b, TextBlock) and _region(b)
              and b.info.quality_state == "usable" and b.info.role not in {"toc", "furniture"}
@@ -153,8 +210,10 @@ def associate_chart_context(document: ParsedDocument) -> ParsedDocument:
 def associate_figure_context(document: ParsedDocument) -> ParsedDocument:
     """仅补充短标题、带图例单位信号的文字及明确来源，不改写原始文字。"""
     document.validate()
+    document = repair_figure_context(document)
     figures = [b for b in document.blocks if isinstance(b, FigureBlock) and _region(b)
                and b.info.role not in {"toc", "furniture"} and b.info.quality_state != "excluded"
+               and not suppression_reason(b)
                and _area(_region(b).bbox) >= 0.02]
     assignments: dict[str, list[FigureContextLink]] = {b.info.block_id: [] for b in figures}
     by_id = {b.info.block_id: b for b in document.blocks}
@@ -198,14 +257,18 @@ def associate_figure_context(document: ParsedDocument) -> ParsedDocument:
         for figure in page_figures:
             fx0, fy0, fx1, fy1 = _region(figure).bbox
             overlap = max(0., min(x1, fx1) - max(x0, fx0)) / (x1 - x0)
-            if overlap < 0.70 or not fx0 <= (x0 + x1) / 2 <= fx1 or x1 - x0 > 1.2 * (fx1 - fx0):
+            if overlap < (.60 if parts else .70) or not fx0 <= (x0 + x1) / 2 <= fx1 or x1 - x0 > 1.2 * (fx1 - fx0):
                 continue
             relation, gap = None, None
-            if (text.info.role in {"heading", "caption"} or len(parts) == 1) and 0 <= fy0 - y1 <= (.12 if parts else .04):
+            internal_title = (text.info.role in {"heading", "caption"} and overlap >= .95
+                              and fy0 <= y0 < y1 <= fy0 + min(.06, .25 * (fy1-fy0)))
+            if (not is_source and (text.info.role in {"heading", "caption"} or len(parts) == 1)
+                    and (0 <= fy0 - y1 <= (.12 if parts else .04) or internal_title)):
                 inferred = {link.text_id for link in figure.context_links if link.method == "layout"} | set(figure.context.layout_ids)
-                if set(figure.context.title_ids) - inferred:
+                if (set(figure.context.title_ids) - inferred
+                        or internal_title and any(link.relation == "title" for link in assignments[figure.info.block_id])):
                     continue
-                relation, gap = "title", fy0 - y1
+                relation, gap = "title", max(0., fy0 - y1)
             elif is_source and 0 <= y0 - fy1 <= 0.04:
                 relation, gap = "source", y0 - fy1
             elif _UNIT.search(text.text) and 0 <= y0 - fy1 <= 0.04:
@@ -295,6 +358,12 @@ def context_view_region(
     paired_id = None
     if len(peers) == 1:
         peer, split, peer_title_id, is_left = peers[0]
+        peer_box = _region(peer).bbox
+        # 短图题的中心不一定是绘图区中心。原始图块分离时，阅读边界必须留在空隙内，
+        # 不能因为两个图题长度不同而切掉完整图块的右轴/左轴。
+        left, right = (base, peer_box) if is_left else (peer_box, base)
+        if left[2] < right[0] and not left[2] < split < right[0]:
+            split = (left[2] + right[0]) / 2
         paired_id = peer.info.block_id
         boundary_ids = (title_ids[0], peer_title_id)
         if is_left:

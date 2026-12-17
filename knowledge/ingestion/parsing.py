@@ -23,6 +23,7 @@ from knowledge.ingestion.quality import (
 )
 from knowledge.ingestion.document_processing.navigation import navigation_only
 from knowledge.ingestion.document_processing.noise import noise_only
+from knowledge.ingestion.document_processing.figure_policy import annotate_figure_noise, figure_policy_audit
 
 
 PDF_EXTENSIONS = {".pdf"}
@@ -102,6 +103,7 @@ class DocumentParsingService:
         await asyncio.to_thread(self._document_store.save, document)
         raw_quality = await asyncio.to_thread(assess_document_quality, document, self._document_store)
         document = apply_quality_decisions(document, raw_quality)
+        document = annotate_figure_noise(document)
         if raw_quality.accepted and self._context_enricher is not None:
             contextual = await self._context_enricher(document, self._document_store)
             if (contextual.document_id != document.document_id or contextual.source_file != document.source_file
@@ -128,6 +130,7 @@ class DocumentParsingService:
                        else ("noise_only" if noise_only(processed.document) else None))
         skipped = accepted and not processed.units and skip_reason is not None
         audit.update(
+            figure_selection=figure_policy_audit(processed.document),
             status="skipped" if skipped else (raw_quality.status if accepted else "rejected"),
             skip_reason=skip_reason if skipped else None,
             source_file=document.source_file,

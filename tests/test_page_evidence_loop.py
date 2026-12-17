@@ -115,6 +115,18 @@ def setup(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_noise_marker_hides_catalog_item_and_prevents_image_fetch(tmp_path):
+    store, doc, _, anchor, pages, _ = setup(tmp_path)
+    blocks = tuple(replace(b, info=replace(b.info, issues=("figure_noise:explicit_non_content",)))
+                   if b.info.block_id == "residential" else b for b in doc.blocks)
+    store.save(replace(doc, blocks=blocks))
+    assert "residential" not in {i.block_id for i in await pages.list(anchor)}
+    with pytest.raises(KnowledgeValidationError):
+        await pages.figure(anchor, "residential")
+    assert "house" in {i.block_id for i in await pages.list(anchor)}
+
+
+@pytest.mark.asyncio
 async def test_same_page_catalog_includes_uncertain_table_and_distinct_titles(tmp_path):
     _, _, _, anchor, pages, tables = setup(tmp_path)
     items = await pages.list(anchor)
@@ -199,8 +211,46 @@ async def test_asset_hash_and_source_mismatch_fail_closed(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_http_auth_tool_visual_input_and_no_image_in_checkpoint_payload(tmp_path):
-    _, _, _, anchor, pages, tables = setup(tmp_path)
+@pytest.mark.parametrize("answer,expected", [
+    ("图中没有坐标轴，因此无法确认左右轴及单位。", True),
+    ("柱形表示销售额，左轴单位为亿元。", False),
+])
+async def test_explicit_evidence_gap_conservatively_normalizes_model_flag(tmp_path, answer, expected):
+    _, _, _, anchor, pages, _ = setup(tmp_path)
+    evidence = await pages.figure(anchor, "residential")
+
+    def model(request):
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {
+            "content": json.dumps({"answer": answer, "uncertain": False, "uncertainties": []})}}]})
+
+    reader = FigureQuestionReader(FigureReaderConfig(
+        enabled=True, api_key="fake-secret", base_url="https://vision.test",
+    ), transport=httpx.MockTransport(model))
+    result, metadata = await reader.read(evidence, "坐标轴及单位是什么？")
+    assert result["uncertain"] is expected
+    assert metadata["model_uncertain"] is False
+    assert metadata["uncertainty_normalized"] is expected
+    if expected:
+        assert result["uncertainties"] and "无法确认" in result["uncertainties"][0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("deferred", [False, True])
+async def test_http_auth_tool_visual_input_and_no_image_in_checkpoint_payload(tmp_path, deferred):
+    store, document, _, anchor, pages, tables = setup(tmp_path)
+    if deferred:
+        import fitz
+
+        path = tmp_path / "report.pdf"
+        with fitz.open() as pdf:
+            pdf.new_page().draw_rect(fitz.Rect(0, 0, 300, 300), fill=(0, 0, 1))
+            pdf.new_page()
+            pdf.save(path)
+        source = store.reference_source_pdf(path)
+        store.save(replace(document, source_pdf=source, blocks=tuple(
+            replace(b, asset=store.reference_crop(
+                str(path), b.info.regions[0].page, b.info.regions[0].bbox,
+            )) if isinstance(b, FigureBlock) else b for b in document.blocks)))
     services = FakeServices()
     services.rag.list_page_evidence = pages.list
     services.rag.read_figure_evidence = pages.figure

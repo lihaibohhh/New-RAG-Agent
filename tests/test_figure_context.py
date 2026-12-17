@@ -127,6 +127,21 @@ def test_paired_titles_recover_missing_axis_and_remove_neighbor_margin_without_r
     assert figures(linked)["d"].asset == figures(document)["d"].asset
 
 
+def test_unequal_caption_lengths_do_not_cut_disjoint_plot_axes(tmp_path):
+    _, _, document = fixture(tmp_path)
+    boxes = {"a_title": (.06, .29, .12, .31), "b_title": (.51, .29, .70, .31)}
+    document = replace(document, blocks=tuple(
+        replace(b, info=replace(b.info, regions=(SourceRegion(1, boxes[b.info.block_id]),)))
+        if b.info.block_id in boxes else b for b in document.blocks))
+    linked = associate_figure_context(document)
+    left = figures(linked)["a"]
+    right = figures(linked)["b"]
+    region, _, _ = context_view_region(linked, left)
+    assert region.bbox[2] >= left.info.regions[0].bbox[2]
+    assert region.bbox[2] < right.info.regions[0].bbox[0]
+    assert left.asset == figures(document)["a"].asset
+
+
 @pytest.mark.asyncio
 async def test_extended_view_roundtrip_and_context_not_lost_in_chunks(tmp_path):
     _, store, document = fixture(tmp_path)

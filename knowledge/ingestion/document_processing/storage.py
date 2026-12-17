@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from knowledge.foundation.document_artifacts import document_path, read_document, write_atomic
+from knowledge.foundation.pdf_images import PdfCropRef, render_pdf_crop
 
 from .contracts import (
     AssetRef,
@@ -40,9 +41,14 @@ _SUFFIXES = {
 class JsonDocumentStore:
     """每份文档一个JSON、资产按内容哈希保存；读回仍为类型化文档。"""
 
-    def __init__(self, root: str | Path, *, source_root: str | Path | None = None) -> None:
+    def __init__(
+        self, root: str | Path, *, source_root: str | Path | None = None,
+        defer_images: bool = False,
+    ) -> None:
         self.root = Path(root).resolve()
         self.source_root = Path(source_root).resolve() if source_root is not None else None
+        self.defer_images = defer_images
+        self._source_references: dict[str, SourcePdfRef] = {}
 
     def reference_source_pdf(
         self, path: str | Path, *, source_root: str | Path | None = None,
@@ -57,7 +63,18 @@ class JsonDocumentStore:
         digest, size = self._file_digest(path)
         reference = SourcePdfRef(path.relative_to(root).as_posix(), digest, size, str(root))
         reference.validate()
+        self._source_references[str(path)] = reference
         return reference
+
+    def reference_crop(self, path: str, page: int, bbox: tuple) -> PdfCropRef:
+        """复用本次解析已登记的源指纹，不逐图重新读取整篇PDF。"""
+        source = self._source_references.get(str(Path(path).resolve()))
+        if source is None:
+            source = self.reference_source_pdf(path)
+        result = PdfCropRef(source.relative_path, source.sha256, source.size_bytes,
+                            source.root_path, page, tuple(bbox))
+        result.validate()
+        return result
 
     @staticmethod
     def _file_digest(path: Path) -> tuple[str, int]:
@@ -143,7 +160,9 @@ class JsonDocumentStore:
             raise DocumentValidationError("已有资产内容与哈希不符")
         return asset
 
-    def load_asset(self, asset: AssetRef) -> bytes:
+    def load_asset(self, asset: AssetRef | PdfCropRef) -> bytes:
+        if isinstance(asset, PdfCropRef):
+            return render_pdf_crop(asset, source_root=self.source_root)
         data = self._asset_path(asset).read_bytes()
         if (
             asset.sha256 is not None
@@ -175,7 +194,9 @@ def _regions(items: list) -> tuple[SourceRegion, ...]:
     )
 
 
-def _asset(item: dict | None) -> AssetRef | None:
+def _asset(item: dict | None) -> AssetRef | PdfCropRef | None:
+    if item is not None and item.get("kind") == "pdf_crop_v1":
+        return PdfCropRef.from_dict(item)
     return AssetRef(**item) if item is not None else None
 
 

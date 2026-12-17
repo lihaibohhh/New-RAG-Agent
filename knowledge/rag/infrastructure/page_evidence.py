@@ -16,7 +16,10 @@ from knowledge.contracts import (
     PageEvidence,
     StoredChunk,
 )
-from knowledge.foundation.document_artifacts import read_document
+from knowledge.foundation.document_artifacts import FIGURE_NOISE_PREFIX, read_document
+from knowledge.foundation.pdf_images import PdfCropRef
+from knowledge.rag.infrastructure.image_rendering import ImageRenderService
+from knowledge.settings import ImageEvidenceSettings
 
 
 def page_blocks(
@@ -41,6 +44,9 @@ def page_blocks(
             and info.get("document_id") == document["document_id"]
             and info.get("role") not in {"toc", "furniture"}
             and info.get("quality_state", "usable") in {"usable", "uncertain"}
+            and not (block.get("kind") == "figure" and any(
+                i.startswith(FIGURE_NOISE_PREFIX) for i in info.get("issues", [])
+            ))
             and owned
             and owned <= pages
         ):
@@ -118,9 +124,14 @@ def descriptor(block: dict, document: dict) -> PageEvidence:
 
 
 class PageEvidenceReader:
-    def __init__(self, *, corpus: Any, root: str | Path) -> None:
+    def __init__(
+        self, *, corpus: Any, root: str | Path,
+        source_root: str | Path | None = None,
+        image_config: ImageEvidenceSettings | None = None,
+    ) -> None:
         self._corpus = corpus
         self._root = Path(root).resolve()
+        self._images = ImageRenderService(image_config or ImageEvidenceSettings(), source_root=source_root)
 
     async def _anchor(self, anchor_chunk_id: str):
         if (
@@ -157,9 +168,34 @@ class PageEvidenceReader:
         anchor = await self._anchor(anchor_chunk_id)
         if anchor is None:
             return None
-        return await asyncio.to_thread(self._figure, anchor, figure_block_id)
+        document, block, asset = await asyncio.to_thread(self._target, anchor, figure_block_id)
+        if asset.get("kind") == "pdf_crop_v1":
+            reference = PdfCropRef.from_dict(asset)
+            reference.validate()
+            source = document.get("source_pdf") or {}
+            if (reference.relative_path != source.get("relative_path")
+                    or reference.source_sha256 != source.get("sha256")
+                    or reference.source_size_bytes != source.get("size_bytes")):
+                raise ValueError("裁剪引用与文档来源不一致")
+            view = block.get("context_view") or {}
+            regions = [view["region"]] if view else block["info"]["regions"]
+            if not any(reference.page == r.get("page") and reference.bbox == tuple(r.get("bbox") or ())
+                       for r in regions):
+                raise ValueError("裁剪引用与图块坐标不一致")
+            raw = await self._images.render(reference)
+            asset_id, digest, media_type = reference.asset_id, hashlib.sha256(raw).hexdigest(), "image/png"
+        else:
+            raw = await asyncio.to_thread(self._saved_image, asset)
+            asset_id, digest, media_type = asset["asset_id"], asset["sha256"], asset["media_type"]
+        return FigureEvidence(
+            anchor.chunk_id, document["document_id"], figure_block_id,
+            document["source_file"],
+            tuple(sorted({r["page"] for r in block["info"]["regions"]})),
+            asset_id, digest, media_type, base64.b64encode(raw).decode("ascii"),
+            context_text(block, document), block["info"].get("quality_state", "usable"),
+        )
 
-    def _figure(self, anchor, identifier):
+    def _target(self, anchor, identifier):
         document = read_document(self._root, anchor.metadata["document_id"])
         block = next(
             (
@@ -179,6 +215,9 @@ class PageEvidenceReader:
         asset = view.get("asset") or block.get("asset")
         if not asset:
             raise KnowledgeValidationError("该图片没有可读图像资产")
+        return document, block, asset
+
+    def _saved_image(self, asset):
         digest = asset.get("sha256", "")
         suffix = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}.get(
             asset.get("media_type")
@@ -209,16 +248,7 @@ class PageEvidenceReader:
             ):
                 raise ValueError("图像格式或像素过大")
             image.verify()
-        return FigureEvidence(
-            anchor.chunk_id,
-            document["document_id"],
-            identifier,
-            document["source_file"],
-            tuple(sorted({r["page"] for r in block["info"]["regions"]})),
-            asset["asset_id"],
-            digest,
-            asset["media_type"],
-            base64.b64encode(raw).decode("ascii"),
-            context_text(block, document),
-            block["info"].get("quality_state", "usable"),
-        )
+        return raw
+
+    async def close(self) -> None:
+        await self._images.close()

@@ -1,4 +1,18 @@
 services:
+  # 可丢弃图片缓存，独立容量与淘汰策略，避免挤占限流/预算状态。
+  redis-images:
+    image: redis:8.2.9-bookworm
+    ports:
+      - "127.0.0.1:6380:6379"
+    command: ["redis-server", "--save", "", "--appendonly", "no",
+              "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lfu"]
+    mem_limit: 192m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
   # ==========================================
   # 部队 1：本地缓存 - Redis
   # 仅承担 RAG 缓存、BM25 缓存、限流和 token 预算；向量检索由 Chroma 承担。
@@ -50,6 +64,8 @@ services:
     ports:
       - "127.0.0.1:8001:8001"
     depends_on:
+      redis-images:
+        condition: service_healthy
       redis:
         condition: service_healthy
     volumes:
@@ -65,6 +81,8 @@ services:
       - HASH_RECORD_PATH=/app/chroma_db/file_hashes.json
       - CHUNK_STORE_PATH=/app/data/knowledge/chunks.sqlite3
       - INGESTION_EVIDENCE_STORE_PATH=/app/data/knowledge/evidence
+      - INGESTION_IMAGE_STORAGE=${INGESTION_IMAGE_STORAGE:-deferred}
+      - IMAGE_CACHE_REDIS_URL=redis://redis-images:6379/0
       - RAG_RUNTIME_MODE=local
       - RAG_DEVICE=cuda
       - RAG_RERANKER_BATCH_SIZE=8

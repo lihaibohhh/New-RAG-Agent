@@ -69,6 +69,20 @@ def test_chroma_stores_no_body_and_vector_hits_hydrate_in_rank_order(tmp_path):
     assert retriever._collection is None
 
 
+def test_image_writer_compacts_embedding_without_changing_sqlite_evidence(tmp_path):
+    raw = "[图题 p1 原生引用] 平台数量\n[来源 p1 原生引用] 来源\n[同页章节 p1 版面关联，待核验] 章节\n2023\n~2\n2025\n~4"
+    doc = KnowledgeDocument(content=raw, metadata={"chunk_id": "image", "doc_type": "image", "source_file": "report.pdf"})
+    class ImageEmbedding:
+        def embed_documents(self, texts):
+            assert texts == ["平台数量\n2023\n~2\n2025\n~4"]
+            return [[1., 0.]]
+    store = SQLiteChunkStoreAdapter(database_path=str(tmp_path / "chunks.sqlite3"))
+    writer = CompositeVectorIndexWriter(ChromaVectorWriterAdapter(chroma_dir=str(tmp_path / "chroma"), embedding_provider=ImageEmbedding), store)
+    writer.write([doc], batch_label="image", global_offset=0)
+    writer.finish_ingestion(success=True)
+    assert store.get_documents_by_ids(["image"])[0].content == raw
+
+
 def test_missing_sqlite_evidence_is_reported_instead_of_returning_empty_body(tmp_path):
     _, store, _, _, retriever = fixture(tmp_path)
     with store._connect(write=True) as connection:

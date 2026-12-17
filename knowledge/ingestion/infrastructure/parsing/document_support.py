@@ -6,6 +6,8 @@ import hashlib
 import math
 from pathlib import Path
 
+from knowledge.foundation.pdf_images import PdfCropRef
+
 from knowledge.ingestion.document_processing import (
     AssetRef,
     JsonDocumentStore,
@@ -106,12 +108,14 @@ def docling_region(
 
 def crop_preview(
     page, region: SourceRegion, store: JsonDocumentStore
-) -> AssetRef | None:
+) -> AssetRef | PdfCropRef | None:
     """从原PDF渲染已定位区域，兼容矢量图；不执行图表检测或理解。"""
     import fitz
 
     if region.bbox is None:
         return None
+    if store.defer_images:
+        return store.reference_crop(page.parent.name, region.page, region.bbox)
     x0, y0, x1, y1 = region.bbox
     clip = fitz.Rect(
         x0 * page.rect.width,

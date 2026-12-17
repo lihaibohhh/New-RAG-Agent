@@ -1,0 +1,512 @@
+{
+  "reviewed_on": "2026-12-17",
+  "reviewer": "agent_visual_review",
+  "method": "28 native crops and 9 relevant full PDF pages; not user-confirmed labels",
+  "policy_version": "figure-selection-v2",
+  "cases": [
+    {
+      "id": "DF01",
+      "source_file": "2026年全球存储芯片行业洞察：从“配角”到“战略物资”，AI重塑存储价值链.pdf",
+      "page": 8,
+      "bbox": [
+        0.048649192911333745,
+        0.9352758962211879,
+        0.22517177277961664,
+        0.9652366908729498
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "www.leadleo.com\n400-072-5588",
+      "review_kind": "logo",
+      "review_note": "机构或联系信息标识，无独有业务数据。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF02",
+      "source_file": "2026年全球存储芯片行业洞察：从“配角”到“战略物资”，AI重塑存储价值链.pdf",
+      "page": 9,
+      "bbox": [
+        0.16501700139678685,
+        0.2569273279068318,
+        0.2051810543094061,
+        0.2929703191662511
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "",
+      "review_kind": "decorative_icon",
+      "review_note": "宣传页或联系栏的示意图标，无数值、刻度或数据编码。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF03",
+      "source_file": "2026年全球存储芯片行业洞察：从“配角”到“战略物资”，AI重塑存储价值链.pdf",
+      "page": 9,
+      "bbox": [
+        0.15818027057478914,
+        0.30328398900674586,
+        0.21110165013676196,
+        0.3345527648925781
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "",
+      "review_kind": "decorative_icon",
+      "review_note": "宣传页或联系栏的示意图标，无数值、刻度或数据编码。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF04",
+      "source_file": "2026年全球存储芯片行业洞察：从“配角”到“战略物资”，AI重塑存储价值链.pdf",
+      "page": 9,
+      "bbox": [
+        0.15518347140962044,
+        0.38304830781111476,
+        0.21451555100162473,
+        0.501178281527039
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "",
+      "review_kind": "decorative_icon",
+      "review_note": "宣传页或联系栏的示意图标，无数值、刻度或数据编码。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF05",
+      "source_file": "2026年全球存储芯片行业洞察：从“配角”到“战略物资”，AI重塑存储价值链.pdf",
+      "page": 9,
+      "bbox": [
+        0.15601185148796148,
+        0.5068741385818374,
+        0.21468550758024232,
+        0.5428621008041057
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "",
+      "review_kind": "decorative_icon",
+      "review_note": "宣传页或联系栏的示意图标，无数值、刻度或数据编码。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF06",
+      "source_file": "2026年全球存储芯片行业洞察：从“配角”到“战略物资”，AI重塑存储价值链.pdf",
+      "page": 9,
+      "bbox": [
+        0.1480085997454888,
+        0.6188634236653645,
+        0.1830653637911366,
+        0.6421684643900986
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "",
+      "review_kind": "decorative_icon",
+      "review_note": "宣传页或联系栏的示意图标，无数值、刻度或数据编码。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF07",
+      "source_file": "2026年全球存储芯片行业洞察：从“配角”到“战略物资”，AI重塑存储价值链.pdf",
+      "page": 9,
+      "bbox": [
+        0.5158303860014519,
+        0.7728460325416944,
+        0.5333357954447249,
+        0.7885449456830397
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "",
+      "review_kind": "decorative_icon",
+      "review_note": "宣传页或联系栏的示意图标，无数值、刻度或数据编码。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF08",
+      "source_file": "2026年全球存储芯片行业洞察：从“配角”到“战略物资”，AI重塑存储价值链.pdf",
+      "page": 9,
+      "bbox": [
+        0.1457899144265504,
+        0.8190021379619625,
+        0.184308060502584,
+        0.8443191203665226
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "",
+      "review_kind": "decorative_icon",
+      "review_note": "宣传页或联系栏的示意图标，无数值、刻度或数据编码。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF09",
+      "source_file": "2026年全球存储芯片行业洞察：从“配角”到“战略物资”，AI重塑存储价值链.pdf",
+      "page": 10,
+      "bbox": [
+        0.10780581752810858,
+        0.022479040402892534,
+        0.26648323936799984,
+        0.0756262244907676
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "头豹\nLeadLeo",
+      "review_kind": "logo",
+      "review_note": "机构或联系信息标识，无独有业务数据。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF10",
+      "source_file": "2026年全球存储芯片行业洞察：从“配角”到“战略物资”，AI重塑存储价值链.pdf",
+      "page": 10,
+      "bbox": [
+        0.19759559631347656,
+        0.2726739112367021,
+        0.265688178813563,
+        0.32656056830223573
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "API",
+      "review_kind": "decorative_icon",
+      "review_note": "宣传页或联系栏的示意图标，无数值、刻度或数据编码。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF11",
+      "source_file": "2026年全球存储芯片行业洞察：从“配角”到“战略物资”，AI重塑存储价值链.pdf",
+      "page": 10,
+      "bbox": [
+        0.1244694194962493,
+        0.7164170826580507,
+        0.15826632069275443,
+        0.7431732610607824
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "",
+      "review_kind": "decorative_icon",
+      "review_note": "宣传页或联系栏的示意图标，无数值、刻度或数据编码。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF12",
+      "source_file": "2026年全球存储芯片行业洞察：从“配角”到“战略物资”，AI重塑存储价值链.pdf",
+      "page": 10,
+      "bbox": [
+        0.13330811525868103,
+        0.8076217326712101,
+        0.1746291439090155,
+        0.8434042964421266
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "",
+      "review_kind": "decorative_icon",
+      "review_note": "宣传页或联系栏的示意图标，无数值、刻度或数据编码。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF13",
+      "source_file": "2026年全球存储芯片行业洞察：从“配角”到“战略物资”，AI重塑存储价值链.pdf",
+      "page": 10,
+      "bbox": [
+        0.47342847300841745,
+        0.27312921294083825,
+        0.540881874287023,
+        0.32693684354741515
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "V\no",
+      "review_kind": "decorative_icon",
+      "review_note": "宣传页或联系栏的示意图标，无数值、刻度或数据编码。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF14",
+      "source_file": "2026年全球存储芯片行业洞察：从“配角”到“战略物资”，AI重塑存储价值链.pdf",
+      "page": 10,
+      "bbox": [
+        0.38812377389553376,
+        0.7150399498905696,
+        0.4203046950618778,
+        0.7416946735787899
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "",
+      "review_kind": "decorative_icon",
+      "review_note": "宣传页或联系栏的示意图标，无数值、刻度或数据编码。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF15",
+      "source_file": "2026年全球存储芯片行业洞察：从“配角”到“战略物资”，AI重塑存储价值链.pdf",
+      "page": 10,
+      "bbox": [
+        0.39540592970046323,
+        0.807559128348709,
+        0.4365733999066648,
+        0.8434164710078679
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "",
+      "review_kind": "decorative_icon",
+      "review_note": "宣传页或联系栏的示意图标，无数值、刻度或数据编码。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF16",
+      "source_file": "2026年全球存储芯片行业洞察：从“配角”到“战略物资”，AI重塑存储价值链.pdf",
+      "page": 10,
+      "bbox": [
+        0.3834518837717782,
+        0.8814474876890791,
+        0.40778975360161435,
+        0.9072459335868239
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "9",
+      "review_kind": "decorative_icon",
+      "review_note": "宣传页或联系栏的示意图标，无数值、刻度或数据编码。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF17",
+      "source_file": "2026年全球存储芯片行业洞察：从“配角”到“战略物资”，AI重塑存储价值链.pdf",
+      "page": 10,
+      "bbox": [
+        0.6516797226087182,
+        0.8145190299825465,
+        0.6940503415808214,
+        0.8366740882819426
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "",
+      "review_kind": "decorative_icon",
+      "review_note": "宣传页或联系栏的示意图标，无数值、刻度或数据编码。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF18",
+      "source_file": "2026年全球存储芯片行业洞察：从“配角”到“战略物资”，AI重塑存储价值链.pdf",
+      "page": 10,
+      "bbox": [
+        0.6493042802388689,
+        0.8815203186468029,
+        0.6742527379398853,
+        0.906983179403535
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "9",
+      "review_kind": "decorative_icon",
+      "review_note": "宣传页或联系栏的示意图标，无数值、刻度或数据编码。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF19",
+      "source_file": "批发和零售贸易行业研究：数据逐步验证，持续看好高端消费复苏主线.pdf",
+      "page": 1,
+      "bbox": [
+        0.09241806799624147,
+        0.06452466643054804,
+        0.19564843698709952,
+        0.13865382541103766
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "国金证群\n研究服务",
+      "review_kind": "qr_code",
+      "review_note": "服务入口二维码，不作为业务证据。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF20",
+      "source_file": "批发和零售贸易行业研究：数据逐步验证，持续看好高端消费复苏主线.pdf",
+      "page": 4,
+      "bbox": [
+        0.051819956803522194,
+        0.028147167377970305,
+        0.19018459800912552,
+        0.05096859603483144
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "国金证券\nSINOLINK SECURITIES",
+      "review_kind": "logo",
+      "review_note": "机构或联系信息标识，无独有业务数据。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF21",
+      "source_file": "批发和零售贸易行业研究：数据逐步验证，持续看好高端消费复苏主线.pdf",
+      "page": 4,
+      "bbox": [
+        0.2159978273535977,
+        0.004311384611061861,
+        0.2998184588776917,
+        0.06306093265778102
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "究服务",
+      "review_kind": "qr_code",
+      "review_note": "服务入口二维码，不作为业务证据。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF22",
+      "source_file": "批发和零售贸易行业研究：数据逐步验证，持续看好高端消费复苏主线.pdf",
+      "page": 5,
+      "bbox": [
+        0.05204493418461134,
+        0.0280785232145259,
+        0.19047728466386554,
+        0.05098830379386408
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "国金证券\nSINOLINK SECURITIES",
+      "review_kind": "logo",
+      "review_note": "机构或联系信息标识，无独有业务数据。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF23",
+      "source_file": "批发和零售贸易行业研究：数据逐步验证，持续看好高端消费复苏主线.pdf",
+      "page": 5,
+      "bbox": [
+        0.21638706752232142,
+        0.004206281093407185,
+        0.300004000623687,
+        0.06298346983848443
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "宝证料\n研究服务",
+      "review_kind": "qr_code",
+      "review_note": "服务入口二维码，不作为业务证据。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF24",
+      "source_file": "批发和零售贸易行业研究：数据逐步验证，持续看好高端消费复苏主线.pdf",
+      "page": 6,
+      "bbox": [
+        0.0517712472867565,
+        0.028072484032275278,
+        0.19012084448037028,
+        0.05105987240752808
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "国金证券\nSINOLINK SECURITIES",
+      "review_kind": "logo",
+      "review_note": "机构或联系信息标识，无独有业务数据。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF25",
+      "source_file": "批发和零售贸易行业研究：数据逐步验证，持续看好高端消费复苏主线.pdf",
+      "page": 6,
+      "bbox": [
+        0.21606742794774159,
+        0.004286680255536517,
+        0.29958519174271275,
+        0.06297996774705171
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "究服务",
+      "review_kind": "qr_code",
+      "review_note": "服务入口二维码，不作为业务证据。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF26",
+      "source_file": "批发和零售贸易行业研究：数据逐步验证，持续看好高端消费复苏主线.pdf",
+      "page": 8,
+      "bbox": [
+        0.28324959378282566,
+        0.7152710685820591,
+        0.4314954228761817,
+        0.8183969964324154
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "国金证券\n研究服务",
+      "review_kind": "qr_code",
+      "review_note": "服务入口二维码，不作为业务证据。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF27",
+      "source_file": "批发和零售贸易行业研究：数据逐步验证，持续看好高端消费复苏主线.pdf",
+      "page": 8,
+      "bbox": [
+        0.5361851283482143,
+        0.7242688974122254,
+        0.6597862435990021,
+        0.811509012326492
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "",
+      "review_kind": "qr_code",
+      "review_note": "服务入口二维码，不作为业务证据。",
+      "expected_action": "defer",
+      "expected_paid": false
+    },
+    {
+      "id": "DF28",
+      "source_file": "2025中国跨境电商物流行业研究-CIC灼识咨询.pdf",
+      "page": 1,
+      "bbox": [
+        0.09340754276564141,
+        0.08948972615946496,
+        0.9060545849199055,
+        0.5442587157043313
+      ],
+      "title": "",
+      "body": "",
+      "ocr": "报告解读",
+      "review_kind": "cover_duplicate",
+      "review_note": "封面标题同页另有文本块，不含独有统计数据。",
+      "expected_action": "defer",
+      "expected_paid": false
+    }
+  ]
+}

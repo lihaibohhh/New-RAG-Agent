@@ -24,6 +24,7 @@ from .contracts import (
 )
 from .figure_context import associate_chart_context, context_text_allowed, figure_context_text
 from .noise import annotate_noise, chart_text_ids, suppression_reason
+from .figure_policy import annotate_figure_noise
 
 
 class DocumentProcessor:
@@ -87,7 +88,7 @@ class DocumentProcessor:
                 blocks.append(block)
             document = replace(document, blocks=tuple(blocks))
             document.validate()
-        return _Builder(self).build(associate_chart_context(annotate_noise(document)))
+        return _Builder(self).build(annotate_figure_noise(associate_chart_context(annotate_noise(document))))
 
     def _tokens(self, text: str) -> int:
         result = self._counter(text)

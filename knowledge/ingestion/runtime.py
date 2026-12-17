@@ -107,7 +107,10 @@ class LocalIngestionService(IngestionPipeline):
         return DocumentParsingService(
             pdf_parser=pdf_parser,
             other_parser=OtherDocumentParserAdapter(),
-            document_store=JsonDocumentStore(config.evidence_store_path, source_root=source_root),
+            document_store=JsonDocumentStore(
+                config.evidence_store_path, source_root=source_root,
+                defer_images=config.image_storage == "deferred",
+            ),
             figure_enricher=FigureVisionEnricher(config.figure_vision).enrich if config.figure_vision.enabled else None,
             context_enricher=enrich_figure_context,
             processor=DocumentProcessor(

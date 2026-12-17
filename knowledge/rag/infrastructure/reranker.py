@@ -10,6 +10,7 @@ from dataclasses import replace
 from typing import Any
 
 from knowledge.contracts import KnowledgeDocument
+from knowledge.foundation.retrieval_text import retrieval_text
 
 
 logger = logging.getLogger(__name__)
@@ -135,7 +136,7 @@ class RerankerProviderAdapter:
 
         try:
             model = await asyncio.to_thread(self._get_model)
-            pairs = [(query, document.content) for document in documents]
+            pairs = [(query, retrieval_text(document)) for document in documents]
             (
                 scores,
                 queue_wait,

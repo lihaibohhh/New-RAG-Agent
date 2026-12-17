@@ -112,6 +112,7 @@ class KnowledgeServices:
             embedding_provider=self._resources.get_embedding_model,
             chunk_store_provider=self._resources.get_chunk_store,
             evidence_store_path=config.ingestion.evidence_store_path,
+            source_root=str(config.service.ingestion_root),
         )
         self.rag: RagService = self._local_rag
         self.ingestion: IngestionService = LocalIngestionService(

@@ -1,0 +1,20 @@
+{
+  "target": "V002",
+  "source": "fixed_before_vector_experiment",
+  "queries": [
+    {"id": "q01", "expect_target": true, "query": "跨境卖家平均运营平台数量在2023年和2025年分别是多少？"},
+    {"id": "q02", "expect_target": true, "query": "跨境电商卖家是否越来越倾向于同时经营多个平台？"},
+    {"id": "q03", "expect_target": true, "query": "卖家经营的平台从大约两个增加到四个，是哪张图？"},
+    {"id": "q04", "expect_target": true, "query": "多平台全域布局体现了怎样的卖家运营变化？"},
+    {"id": "q05", "expect_target": true, "query": "能说明跨境卖家多平台经营程度上升的统计图"},
+    {"id": "q06", "expect_target": true, "query": "2023至2025年跨境卖家平均开几个电商平台"},
+    {"id": "q07", "expect_target": true, "query": "跨境商家店铺渠道数量的变化趋势"},
+    {"id": "q08", "expect_target": true, "query": "电商出海卖家平均运营平台数的对比图"},
+    {"id": "q09", "expect_target": true, "query": "2025年比2023年跨境商家经营的平台数量增加了吗"},
+    {"id": "q10", "expect_target": true, "query": "跨境卖家平均运营平台个数翻倍的依据"},
+    {"id": "c01", "expect_target": false, "query": "全球GDP在2020至2025年怎样变化？"},
+    {"id": "c02", "expect_target": false, "query": "各GMV区间中国跨境电商卖家数量占比"},
+    {"id": "c03", "expect_target": false, "query": "新加坡云计算市场中各公司的份额"},
+    {"id": "c04", "expect_target": false, "query": "北美西欧占海外电商市场的份额"}
+  ]
+}

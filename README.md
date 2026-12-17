@@ -221,7 +221,17 @@ L0 历史也有固定证据上限，不等于全部原文；当前没有按本�
 异常或非严格模式下的文件失败会留下`incomplete`；进程被终止可能留下`building`。重新执行同目录建库可重试未完成文件。
 检索、Chunk查询和表格回取对未就绪库返回503；读取不执行索引构建或等待建库写锁。
 源PDF保留在`KNOWLEDGE_SERVICE_INGESTION_ROOT`内，证据JSON只保存相对路径、SHA256和大小；回查时校验源文件。
-证据目录继续保存完整结构化解析、原生JSON、图表裁剪和质量审计；备份或迁移时需同时保留源语料。
+证据目录保存完整结构化解析、原生JSON和质量审计。新解析默认使用 `INGESTION_IMAGE_STORAGE=deferred`，
+图表及上下文视图只保存绑定源PDF指纹的页码/坐标，读图时在独立子进程中按需裁剪，图片不落盘。
+`eager` 保留预生成图片模式，已有图片资产继续兼容读取；此配置不会转换或清理旧资产。
+图片回取保留命中页与质量隔离约束，并在缓存命中前校验源PDF版本。源PDF必须保留且不可同名覆盖。
+Compose 使用独立、无持久化的 `redis-images`（128 MiB / LFU），避免影响限流与预算Redis。
+本地 `IMAGE_CACHE_REDIS_URL` 留空时关闭图片缓存；缓存故障回退到有界渲染队列。
+默认最多2个渲染子进程、16个待处理不同图片，合并同图并发；144 DPI、最长边2400、最多600万像素。
+冷请求承担渲染延迟；关闭/超时会终止渲染子进程。备份或迁移时需同时保留源语料。
+真实响应重放、存储对照与并发回归边界见[按需图片验证记录](docs/deferred-images-validation-2026-12-16.md)。
+8图真实视觉增强、重复问图及已知限制见[真实模型验收](docs/deferred-images-real-acceptance-2026-12-16.md)。
+原PDF实际转换、独立Redis并发、裁剪边界及Schema修复的后续结果见[完整链路验收](docs/deferred-images-final-acceptance-2026-12-16.md)。
 接线、配置与当前质量边界见[建库模块](knowledge/ingestion/README.md)。
 简化初版的[最终验收](docs/ingestion-final-acceptance-2026-12-07.md)覆盖11份报告的18个原页、102次真实模型调用：26题由旧21/26到新25/26；仍有续表漏召回，正式库未重建。
 旧PDF直接分块接口已经移除，Local/Docling只通过`parse_document`交付原始文档，由统一处理层生成检索单元。`ParseResult/ParsedChunk`继续作为桥接及非PDF契约。
@@ -230,6 +240,16 @@ L0 历史也有固定证据上限，不等于全部原文；当前没有按本�
 Docling 转换、跨行匹配、列校正、图片父子候选处理及修复审计统一由 `knowledge/ingestion/` 管理。默认 Compose 的 `docling:5001` 使用 `knowledge.server:create_docling_app` 作为薄 HTTP 入口，启动建库模块的串行转换子进程；不再维护独立修复项目或第二个服务端口。固定版本校验和完整修复默认执行，`scripts/docling_validation/` 只调用同一实现做对照验证，不能替代正式建库。图片拆分成功时保留独立子图；关联失败时从原PDF重做该页段一次，撤回自定义拆图并保留Docling原生图块，表格修复及质量门槛继续生效，恢复原因进入审计与解析诊断。顶层 `repair_audit` 使用 `version=1`，原生响应和修复依据完整保留；修复表格以 `table_alignment_repaired` 标为待核验。超限跨行组按原始跨度生成行视图，完整父表保留原始单元格。当前结构见[建库模块说明](knowledge/ingestion/README.md)，历史样本结果见 [Docling 修复集成验证](docs/docling-repairs-integration-2026-12-13.md)。
 Local与Docling共用目录规则：确认目录保留原始证据、默认不生成检索单元；纯目录输入主动跳过并记录哈希，避免反复解析。混合目录页的说明文字初期也不入事实索引，规则与限制见上述建库模块说明。
 新PDF解析在视觉摘要前补充同页图题、图例单位及来源关联，保留关联依据和独立阅读视图；版面推导标为待核验。该步骤独立于API开关，见[图文关联验证](docs/figure-context-validation-2026-12-14.md)。
+图片在关联和索引前保守过滤明显噪声；关联后优先使用图题、OCR和原文，仅在视觉开关开启时，
+对有主题线索但文字不足的图片按优先级补充解释，每篇默认最多6图（失败占名额，Schema修复可能追加调用）。
+不明图片保留证据，筛选依据进入审计；未增加独立视觉补跑或自动重建入口，见[筛选规则与验证](docs/figure-selection-validation-2026-12-16.md)。
+当前v2补充原生图片指纹去重、保守矢量装饰过滤，以及图内图题恢复、来源关系纠正和错挂Logo的图题释放；
+无数字或少字不会单独触发删除，统计数据图优先分配视觉名额，见[人工回归与新PDF验证](docs/figure-rules-v2-validation.md)。
+V002的定向对照见[真实检索验收](docs/v002-real-retrieval-validation-2026-12-17.md)。目前已将图片检索输入精简接入建库向量与在线精排，
+正文、OCR数值及溯源保持原样；无独立图题时保留原上下文。12图24问回归未见逐图命中次数下降，
+版本管理暂未调整，旧向量不自动刷新，见[接入与多图回归](docs/image-retrieval-text-integration-2026-12-17.md)。
+付费准入进一步排除零散概念词和原文已足够的图片；3份完整PDF、23页的隔离建库写入215个块，未持久化PNG。
+其中1份有2个表格块被既有质量门槛隔离；本轮视觉开关开启但无候选调用，详见[完整PDF验收](docs/visual-admission-fullpdf-validation-2026-12-17.md)。
 早期[真实效果评估](docs/ingestion-evaluation-2026-12-07.md)保留了当时的收益及退步；当前初版结论以随后完成的最终验收为准，历史分数不覆盖改写。
 完整规则、ID 查询与重建边界见[架构说明](docs/architecture.md)，
 缓存和上下文取舍见[设计取舍](docs/design-decisions.md)。

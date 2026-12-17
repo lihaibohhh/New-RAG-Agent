@@ -58,3 +58,16 @@ def test_adapter_rerank_keeps_global_sorting_across_micro_batches() -> None:
     assert [document.metadata.chunk_id for document in ranked] == ["4", "3", "2"]
     assert top_score == 4.0
     assert [doc.metadata.retrieval_score for doc in ranked] == [4.0, 3.0, 2.0]
+
+
+def test_image_scoring_input_is_compact_but_evidence_is_original():
+    raw = "[图题 p1 原生引用] 统计图\n[来源 p1 原生引用] 来源\n[同页章节 p1 版面关联，待核验] 章节\n图内数值20%"
+    document = KnowledgeDocument(content=raw, metadata={"chunk_id": "image", "doc_type": "image", "source_file": "report.pdf"})
+    class Model:
+        def score(self, pairs):
+            assert pairs == [("问题", "统计图\n图内数值20%")]
+            return [.9]
+    adapter = RerankerProviderAdapter(device="cpu", inference_concurrency=1, batch_size=1)
+    adapter._model = Model()
+    ranked, _ = asyncio.run(adapter.rerank("问题", [document], top_n=1))
+    assert ranked[0].content == raw and ranked[0].metadata.source_file == "report.pdf"

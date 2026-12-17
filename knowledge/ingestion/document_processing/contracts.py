@@ -8,6 +8,8 @@ from pathlib import PurePosixPath, PureWindowsPath
 import math
 from typing import Literal
 
+from knowledge.foundation.pdf_images import PdfCropRef
+
 
 BlockRole = Literal["body", "heading", "caption", "note", "toc", "furniture", "unknown"]
 _ROLES = {"body", "heading", "caption", "note", "toc", "furniture", "unknown"}
@@ -114,7 +116,7 @@ class TableBlock:
     row_count: int | None = None
     column_count: int | None = None
     cells: tuple[TableCell, ...] = ()
-    asset: AssetRef | None = None
+    asset: AssetRef | PdfCropRef | None = None
     context: RelatedContext = field(default_factory=RelatedContext)
     kind: Literal["table"] = field(default="table", init=False)
 
@@ -164,7 +166,7 @@ class FigureContextLink:
 class FigureContextView:
     """供视觉模型阅读的扩展裁图；原始图块资产不变。"""
 
-    asset: AssetRef
+    asset: AssetRef | PdfCropRef
     region: SourceRegion
     text_ids: tuple[str, ...] = ()
     boundary_text_ids: tuple[str, ...] = ()
@@ -175,7 +177,7 @@ class FigureBlock:
     """图片解析框架：资产、原页位置、可选OCR及关联文本/标题。"""
 
     info: BlockInfo
-    asset: AssetRef | None = None
+    asset: AssetRef | PdfCropRef | None = None
     ocr_spans: tuple[OcrSpan, ...] = ()
     context: RelatedContext = field(default_factory=RelatedContext)
     vision: FigureVision | None = None
@@ -317,6 +319,21 @@ class ParsedDocument:
                 _validate_asset(element.asset)
                 if not element.asset.media_type.startswith("image/"):
                     raise DocumentValidationError("图表裁剪必须引用图像资产")
+            if isinstance(element, (TableBlock, FigureBlock)):
+                images = [(element.asset, None)]
+                if isinstance(element, FigureBlock) and element.context_view is not None:
+                    images.append((element.context_view.asset, element.context_view.region))
+                for image, view_region in images:
+                    if not isinstance(image, PdfCropRef):
+                        continue
+                    source = self.source_pdf
+                    if (source is None or image.relative_path != source.relative_path
+                            or image.source_sha256 != source.sha256
+                            or image.source_size_bytes != source.size_bytes):
+                        raise DocumentValidationError("裁剪引用与文档来源不一致")
+                    regions = (view_region,) if view_region is not None else info.regions
+                    if not any(r.page == image.page and r.bbox == image.bbox for r in regions):
+                        raise DocumentValidationError("裁剪引用与图块坐标不一致")
             by_id[info.block_id] = element
         for element in self.blocks:
             if isinstance(element, (TableBlock, FigureBlock)):
@@ -419,7 +436,10 @@ def _validate_region(
         raise DocumentValidationError("bbox必须具有正面积")
 
 
-def _validate_asset(asset: AssetRef) -> None:
+def _validate_asset(asset: AssetRef | PdfCropRef) -> None:
+    if isinstance(asset, PdfCropRef):
+        asset.validate()
+        return
     for value in (asset.asset_id, asset.storage_key, asset.media_type):
         _required_text(value)
     if asset.sha256 is not None and (

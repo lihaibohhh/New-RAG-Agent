@@ -9,6 +9,7 @@ import re
 import unicodedata
 
 from .contracts import DocumentBlock, FigureBlock, ParsedDocument, TableBlock, TextBlock
+from .figure_policy import NOISE_PREFIX
 
 
 _PREFIX = "retrieval_noise:"
@@ -37,6 +38,8 @@ def _flat(text: str) -> str:
 
 
 def suppression_reason(block: DocumentBlock) -> str | None:
+    if isinstance(block, FigureBlock):
+        return next((i[len(NOISE_PREFIX):] for i in block.info.issues if i.startswith(NOISE_PREFIX)), None)
     if isinstance(block, TextBlock):
         return next((i[len(_PREFIX):] for i in block.info.issues
                      if i.startswith(_PREFIX) and i[len(_PREFIX):] in _REASONS), None)

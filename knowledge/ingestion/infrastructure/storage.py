@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from knowledge.contracts import KnowledgeDocument
+from knowledge.foundation.retrieval_text import retrieval_text
 from knowledge.foundation.vector_index import (
     COLLECTION_NAME, FILTER_FIELDS, VECTOR_FORMAT, VECTOR_FORMAT_KEY,
 )
@@ -110,7 +111,7 @@ class ChromaVectorWriterAdapter:
         assert self._collection is not None
 
         batch_meta = {"batch_label": batch_label, "chunk_count": len(documents)}
-        texts = [document.content for document in documents]
+        texts = [retrieval_text(document) for document in documents]
         logger.info("[INGESTION] 开始生成向量 batch=%s chunks=%s", batch_label, len(documents))
         with timer("T3_embedding", meta=batch_meta):
             vectors = self._embeddings.embed_documents(texts)

@@ -335,6 +335,7 @@ def adapt_docling_document(
                             "docling",
                             (block,),
                             page_count=len(pdf),
+                            source_pdf=source_pdf,
                         ).validate()
                     except DocumentValidationError:
                         issues.append(

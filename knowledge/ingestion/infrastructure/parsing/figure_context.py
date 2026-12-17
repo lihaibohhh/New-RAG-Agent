@@ -9,10 +9,12 @@ import unicodedata
 from knowledge.ingestion.document_processing import (
     FigureBlock, FigureContextView, JsonDocumentStore, ParsedDocument, RelatedContext, SourceRegion, TextBlock,
 )
-from knowledge.ingestion.document_processing.figure_context import associate_chart_context, associate_figure_context, caption_parts, context_view_region
-from knowledge.ingestion.document_processing.noise import annotate_noise
+from knowledge.ingestion.document_processing.figure_context import associate_chart_context, associate_figure_context, caption_parts, context_view_region, repair_figure_context
+from knowledge.ingestion.document_processing.noise import annotate_noise, suppression_reason
+from knowledge.ingestion.document_processing.figure_policy import annotate_figure_noise
 
 from .document_support import crop_preview, fitz_region
+from .figure_signals import annotate_pdf_figure_signals
 
 
 def _flat(text: str) -> str:
@@ -92,7 +94,7 @@ async def enrich_figure_context(
 def _complete(document: ParsedDocument, store: JsonDocumentStore, block_ids: set[str] | None) -> ParsedDocument:
     import fitz
 
-    document = annotate_noise(document)
+    document = annotate_figure_noise(annotate_noise(repair_figure_context(document)))
     if not any(isinstance(b,FigureBlock) for b in document.blocks):
         return associate_chart_context(document)
     try:
@@ -100,8 +102,12 @@ def _complete(document: ParsedDocument, store: JsonDocumentStore, block_ids: set
             raise ValueError("missing source")
         path = store.resolve_source_pdf(document.source_pdf)
         with fitz.open(path) as pdf:
+            document = annotate_figure_noise(annotate_pdf_figure_signals(document, pdf))
             document = associate_chart_context(associate_figure_context(_split_captions(document,pdf)))
+            document = annotate_figure_noise(document)
             plans = {b.info.block_id: context_view_region(document,b) for b in document.blocks if isinstance(b,FigureBlock)
+                     and not suppression_reason(b) and b.info.role not in {"furniture", "toc"}
+                     and b.info.quality_state != "excluded"
                      and (block_ids is None or b.info.block_id in block_ids)}
             blocks = []
             for block in document.blocks:

@@ -9,7 +9,10 @@ from statistics import median
 from typing import Literal
 import unicodedata
 
+from knowledge.foundation.pdf_images import PdfCropRef
+
 from knowledge.ingestion.document_processing import (
+    AssetRef,
     FigureBlock,
     JsonDocumentStore,
     ParsedDocument,
@@ -19,6 +22,14 @@ from knowledge.ingestion.document_processing import (
 )
 from knowledge.ingestion.document_processing.navigation import navigation_only
 from knowledge.ingestion.document_processing.noise import noise_only, suppression_reason
+
+
+def _check_image(store: JsonDocumentStore, asset: AssetRef | PdfCropRef) -> None:
+    # 可重建引用由文档契约校验坐标/来源，源PDF由文档级质检核验；不提前生成像素。
+    if isinstance(asset, PdfCropRef):
+        asset.validate()
+    else:
+        store.load_asset(asset)
 
 
 @dataclass(frozen=True)
@@ -326,7 +337,7 @@ def assess_document_quality(
                 add("figure_context_layout", "warning")
             if isinstance(block, FigureBlock) and block.context_view is not None:
                 try:
-                    store.load_asset(block.context_view.asset)
+                    _check_image(store, block.context_view.asset)
                 except (OSError, ValueError):
                     add("figure_context_view_unavailable", "warning")
             if isinstance(block, TableBlock) and block.context.layout_ids:
@@ -334,13 +345,13 @@ def assess_document_quality(
             if isinstance(block, FigureBlock) and block.vision is not None:
                 add("figure_vision_generated", "warning")
                 try:
-                    store.load_asset(block.asset)
+                    _check_image(store, block.asset)
                     if (
                         block.context_view is not None
                         and block.vision.input_asset_id
                         == block.context_view.asset.asset_id
                     ):
-                        store.load_asset(block.context_view.asset)
+                        _check_image(store, block.context_view.asset)
                     store.load_asset(block.vision.response_asset)
                 except (OSError, ValueError) as exc:
                     add(
@@ -379,7 +390,7 @@ def assess_document_quality(
                     )
             if block.asset is not None:
                 try:
-                    store.load_asset(block.asset)
+                    _check_image(store, block.asset)
                 except (OSError, ValueError):
                     add("table_preview_unavailable", "warning")
     finally:

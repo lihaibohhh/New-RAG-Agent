@@ -303,6 +303,7 @@ class LocalRagService(RetrievalApplicationService):
         embedding_provider: Callable[[], Any],
         chunk_store_provider: Callable[[], ChunkStorePort],
         evidence_store_path: str | None = None,
+        source_root: str | None = None,
     ) -> None:
         profile = config.tuning.profile(device_provider())
         logger.info(
@@ -336,7 +337,10 @@ class LocalRagService(RetrievalApplicationService):
             if evidence_store_path else None
         )
         from knowledge.rag.infrastructure.page_evidence import PageEvidenceReader
-        self._page_evidence = PageEvidenceReader(corpus=self._chunk_corpus,root=evidence_store_path) if evidence_store_path else None
+        self._page_evidence = PageEvidenceReader(
+            corpus=self._chunk_corpus, root=evidence_store_path,
+            source_root=source_root, image_config=config.images,
+        ) if evidence_store_path else None
         self._vector_retriever = ChromaCandidateRetriever(
             chroma_dir=chroma_dir,
             top_k=10,
@@ -499,6 +503,7 @@ class LocalRagService(RetrievalApplicationService):
     async def close(self) -> None:
         """停止 RAG 后台任务并释放模块独占资源。"""
         resources = (
+            ("images", self._page_evidence),
             ("operations", self._operations),
             ("bm25", self._bm25_retriever),
             ("vector", self._vector_retriever),

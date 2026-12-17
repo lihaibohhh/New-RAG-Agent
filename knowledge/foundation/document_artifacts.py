@@ -9,6 +9,10 @@ from pathlib import Path
 import tempfile
 
 
+# 持久化图块的检索抑制标记，建库写入、在线页目录共同遵守。
+FIGURE_NOISE_PREFIX = "figure_noise:"
+
+
 def document_path(root: Path, document_id: str) -> Path:
     if not isinstance(document_id, str) or not document_id.strip():
         raise ValueError("文档ID不能为空")

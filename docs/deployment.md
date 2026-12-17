@@ -184,6 +184,32 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml restart knowledge
 改变容器环境变量或 `.env` 后需要重新创建对应服务，单纯 `restart` 不会更新已有容器环境。
 重新创建知识库服务前应确认没有正在执行的建库或查询任务。
 
+### Windows删除知识库目录后的挂载恢复
+
+Compose实际使用宿主机 `./chroma_db`，不是 `./chroma`；SQLite和证据目录位于
+`./data/knowledge`。在容器运行期间删除挂载目录，运行中的进程和挂载可能仍指向旧目录。
+先区分 `No such file or directory`（Errno 2）和 `Permission denied`（Errno 13），
+不要把目录消失直接当作访问权限问题。
+
+确认任务已停止后，以下命令补齐目录并重新建立挂载，不删除已有文件，也不会启动建库：
+
+```powershell
+docker compose -f docker-compose.yml -f docker-compose.dev.yml stop knowledge-service
+New-Item -ItemType Directory -Force -Path ./chroma_db, ./data/knowledge, ./data/knowledge/evidence | Out-Null
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --no-deps --force-recreate --no-build knowledge-service
+```
+
+仅使用基础配置部署时，去掉两个命令中的 `-f docker-compose.dev.yml`。恢复后应以
+服务实际用户 `app`（UID/GID 10001）验证新建子目录、文件写入及替换，SQLite还需要能创建
+WAL/SHM等侧文件；仅修改数据库主文件的权限不够。Windows挂载应检查宿主机ACL及继承，
+Linux宿主机则检查目录属主和运行用户是否匹配；只在确认Errno 13和具体目标后定向修复。
+
+2026-12-17本地恢复中，缺失 `chroma_db` 的旧挂载返回Errno 2，已有 `data/knowledge` 可写。
+补回目录并重建Knowledge服务容器后，三个目录均通过app用户的新建两级子目录、读写、
+文件替换及临时SQLite WAL提交检查，无需修改ACL或改用root运行服务。探针文件已清理。
+空库的存活检查可正常通过，但就绪检查仍可能返回503；需以返回的空库/未初始化状态判断，
+不能把它直接解释为权限失败。重新建库仍需显式发起请求。
+
 `auto` 模式会根据扫描特征、图片比例、表格、多栏布局和本地解析质量选择解析器。
 Local/Docling均返回原始结构，统一处理层对正文、表级、行组和图片文字入口实施默认448 Token预算；完整父表独立保存，超长不可拆行保留原文并记录未索引诊断。
 Docling 与 Knowledge Service 共用 `data/model_cache`，首次使用新 Tokenizer 时下载一次，
