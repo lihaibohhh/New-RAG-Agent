@@ -18,16 +18,61 @@ _EVIDENCE_FIELDS = frozenset({
     "column_count", "header_preview", "row_label_preview", "position",
     "role", "supplement_kind", "url", "published_date", "published_at", "retrieved_at",
     "retrieval_status",
+    "offset", "next_offset",
 })
 _VISIBLE_META = frozenset({
     "result_kind", "has_relevant_content", "has_visible_content", "retrieval_hit",
     "truncated", "context_truncated", "total_results", "visible_results",
     "omitted_results", "total_items", "visible_items", "citation_warning", "executed",
+    "scope",
 })
 _DIAGNOSTIC_META = frozenset({
     "timings", "cache_hit", "cache_tier", "matched_query_id", "best_similarity",
     "top_score", "candidates_count", "reranked_count", "vision", "original_chars",
 })
+_SOURCE_FIELDS = frozenset({"source", "source_file", "page", "source_page", "source_pages"})
+_TEXT_FIELDS = ("content", "excerpt", "exact_excerpt")
+
+
+def source_prefix(record: dict[str, Any]) -> str:
+    """从内部元数据生成一次来源前缀，不从正文反向解析元数据。"""
+    source = record.get("source") or record.get("source_file")
+    if not source:
+        return ""
+    raw_pages = record.get("source_pages")
+    pages = sorted({p for p in raw_pages if type(p) is int and p > 0}) if isinstance(raw_pages, (list, tuple)) else []
+    page = record.get("page") or record.get("source_page")
+    if not pages and type(page) is int and page > 0:
+        pages = [page]
+    label = "、".join(map(str, pages))
+    return f"[来源：{source}" + (f" 第{label}页]" if label else "]")
+
+
+def has_evidence_body(text: str) -> bool:
+    """来源前缀或其截断残片不构成可见正文。"""
+    if text.startswith("[来源："):
+        prefix, separator, body = text.partition("\n")
+        return bool(separator and prefix.endswith("]") and body.strip() not in {"", "...", "…"})
+    return bool(text.strip())
+
+
+def inline_source(record: dict[str, Any]) -> dict[str, Any]:
+    """模型视图仅用段首来源；目录和图片引用也只展示一次定位来源。"""
+    visible = {key: value for key, value in record.items() if key not in _SOURCE_FIELDS}
+    prefix = source_prefix(record)
+    for key in _TEXT_FIELDS:
+        if key not in record or not isinstance(record[key], str):
+            continue
+        text = record[key]
+        if not has_evidence_body(text):
+            visible[key] = text if text.startswith("[来源：") else ""
+        elif prefix and not text.startswith("[来源："):
+            visible[key] = f"{prefix}\n{text}"
+        return visible
+    if prefix:
+        # 目录/图片引用不是正文证据，保留定位来源即可。
+        visible["content"] = prefix
+    return visible
 
 
 def evidence_view(record: dict[str, Any], *, include_locators: bool = True) -> dict[str, Any]:
@@ -38,7 +83,7 @@ def evidence_view(record: dict[str, Any], *, include_locators: bool = True) -> d
         for key in ("content", "excerpt", "exact_excerpt"):
             if isinstance(visible.get(key), str):
                 visible[key] = _without_read_instructions(visible[key])
-    return visible
+    return inline_source(visible)
 
 
 def _without_read_instructions(text: str) -> str:
@@ -71,6 +116,9 @@ def tool_payload_view(payload: dict[str, Any], *, include_locators: bool = True)
                               if key not in _DIAGNOSTIC_META}
         return result
     result["meta"] = {key: value for key, value in meta.items() if key in _VISIBLE_META}
+    if not include_locators and isinstance(result["meta"].get("scope"), dict):
+        result["meta"]["scope"] = {key: value for key, value in result["meta"]["scope"].items()
+                                   if key != "document_id"}
     if not isinstance(data, dict):
         return result
     visible = {key: value for key, value in data.items() if key in {
@@ -80,6 +128,21 @@ def tool_payload_view(payload: dict[str, Any], *, include_locators: bool = True)
         if isinstance(data.get(key), list):
             visible[key] = [evidence_view(item, include_locators=include_locators)
                             for item in data[key] if isinstance(item, dict)]
+            if key == "results":
+                before = len(visible[key])
+                visible[key] = [item for item in visible[key]
+                                if has_evidence_body(str(item.get("content") or ""))]
+                removed = before - len(visible[key])
+                if removed:
+                    result["meta"].update(
+                        retrieval_hit=bool(data.get("has_relevant_content", before)),
+                        total_results=int(meta.get("total_results", before + int(meta.get("omitted_results", 0)))),
+                        omitted_results=int(meta.get("omitted_results", 0)) + removed,
+                        visible_results=len(visible[key]),
+                        has_visible_content=bool(visible[key]),
+                        citation_warning="来源前缀没有可用正文，不得作为作答证据。",
+                    )
+                    visible["has_visible_content"] = bool(visible[key])
     if isinstance(data.get("image_reference"), dict):
         visible["image_reference"] = evidence_view(
             data["image_reference"], include_locators=include_locators,

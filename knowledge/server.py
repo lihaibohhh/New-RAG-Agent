@@ -16,6 +16,8 @@ from knowledge.runtime import KnowledgeServices, create_docling_conversion, crea
 from knowledge.services import IngestionService, RagService
 from knowledge.settings import DoclingConversionSettings, KnowledgeServiceSettings, KnowledgeSettings
 from knowledge.transport import (
+    PageContentRequest,
+    page_content_to_payload,
     ConversionReadyPayload,
     ConversionResultPayload,
     ConversionTaskPayload,
@@ -185,6 +187,7 @@ def create_app(
             filters=body.filters,
             use_query_cache=body.use_query_cache,
             retrieval_mode=body.retrieval_mode,
+            **({"scope": body.scope} if body.scope is not None else {}),
         )
         return retrieval_result_to_payload(result)
 
@@ -207,6 +210,7 @@ def create_app(
             top_k=body.top_k,
             filters=body.filters,
             retrieval_mode=body.retrieval_mode,
+            **({"scope": body.scope} if body.scope is not None else {}),
         )
         return evaluation_result_to_payload(result)
 
@@ -286,6 +290,12 @@ def create_app(
             limit=limit,
             has_more=len(items) == limit,
         )
+
+    @app.post("/api/v1/page-content", dependencies=protected, tags=["retrieval"])
+    async def page_content(body: PageContentRequest, request: Request) -> dict[str, Any]:
+        return page_content_to_payload(await rag_service(request).read_page_evidence(
+            body.anchor_chunk_id, offset=body.offset, max_chars=body.max_chars,
+        ))
 
     @app.post("/api/v1/table-evidence", dependencies=protected, tags=["retrieval"])
     async def table_evidence(body: TableEvidenceRequest, request: Request) -> dict[str, Any]:

@@ -28,7 +28,9 @@ from react_agent.agent.context_management.projection import (
     project_tool_content,
     project_current_tool_messages,
 )
-from react_agent.agent.context_management.visibility import evidence_view, tool_payload_view
+from react_agent.agent.context_management.visibility import (
+    evidence_view, has_evidence_body, tool_payload_view,
+)
 from react_agent.agent.context_management.segmentation import (
     filter_runtime_sentinels,
     is_real_human_message,
@@ -257,9 +259,15 @@ def _finalization_evidence_records(
     if len(records) > _MAX_FINALIZATION_EVIDENCE_RECORDS:
         omitted += len(records) - _MAX_FINALIZATION_EVIDENCE_RECORDS
         records = records[:_MAX_FINALIZATION_EVIDENCE_RECORDS]
-    return [evidence_view(record, include_locators=False)
-            if record.get("kind") == "knowledge_retrieval" else record
-            for record in records], omitted
+    visible = []
+    for record in records:
+        if record.get("kind") == "knowledge_retrieval":
+            record = evidence_view(record, include_locators=False)
+            if not has_evidence_body(record.get("excerpt", "")):
+                omitted += 1
+                continue
+        visible.append(record)
+    return visible, omitted
 
 
 def _render_finalization_evidence(

@@ -201,8 +201,34 @@ conda run -n new_agent python mcp_rag_server.py
 
 ## 证据与上下文
 
+模型输入中的来源和页码统一保留在正文段首，不重复发送结构化来源字段；只有来源前缀、没有正文的检索条目不作为内容证据。此投影不修改原始检索结果、会话状态或内部溯源元数据。
+
 Agent 默认请求 Top-3 检索结果；服务端正文默认截取前 800 字符，按 ID 可回读完整 Chunk。
 表格和图片可从命中证据继续定位，读取表格时保留行范围、完整性与续读位置。
+
+### 文档范围搜索与定点读取
+
+`query_internal_knowledge` 可传 `source_file`（完整相对名称，或无歧义的文件名）/`document_id`，
+以及 `page_start`、`page_end`。页码为从 1 开始的 PDF 物理页闭区间；只传起始页表示单页。
+服务先解析候选 Chunk ID，再将同一集合传入 Chroma 与 FTS5，范围限制在两路 Top-K 之前生效。
+复用现有索引，不临时重建 BM25，也不重新计算向量；范围为空时不会退回全库。
+初版范围元数据采用只读查询，不迁移本地库；大语料可后续补充页索引。
+
+```python
+query_internal_knowledge(query="购房补贴", source_file="房地产开发/A.pdf", page_start=20, page_end=30)
+read_internal_evidence(action="page", source_file="房地产开发/A.pdf", page_start=23)
+read_internal_evidence(action="list", source_file="房地产开发/A.pdf", page_start=23)
+```
+
+默认允许按原有可靠的一跳关系补充同文档的跨页正文；`strict_pages=True` 排除跨范围 Chunk 并关闭该次结果的邻接扩展。
+用户明确要求只核对某页时使用严格模式。按位置读取支持连续最多 5 页，返回已保存的原始解析文字、表格及质量限制，
+不代表已看见图片，也不保证解析覆盖原页全部内容。`next_offset` 非空时保持返回的 `anchor_chunk_id`，按字符偏移继续调用 `action="page"`；
+图表用该锚点 `action="list"` 后按 `block_id` 定向读表或读图。位置锚点只保存逻辑定位，服务端仍查库校验文档与页范围。
+
+Knowledge HTTP 搜索接口 `POST /api/v1/retrieval/search` 接收可选 `scope` 对象，字段与上述范围相同；
+范围查询暂不使用全局查询缓存，避免不同范围互相命中。新增受鉴权保护的 `POST /api/v1/page-content`，
+接收 `anchor_chunk_id`、`offset`、`max_chars`，返回正文、目录、续读位置和解析限制。
+现有通用 `filters` 仍为兼容的候选后过滤，文档/页范围应使用 `scope`。
 
 - **当前轮补充**：按可靠关系临时读取一跳相邻正文及完整短表，同轮按 Chunk ID 去重。
   每用户轮次最多补充 6 个正文邻居、2 张短表，总补充额度 16000 字符；短表每张含来源不超过 1200 字符。

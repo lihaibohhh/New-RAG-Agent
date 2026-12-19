@@ -13,7 +13,7 @@ from langchain_core.tools import tool
 from agent_tools.config import FigureReaderConfig
 from agent_tools.contracts.results import tool_error, tool_success
 from agent_tools.contracts.table_evidence import table_evidence_item
-from knowledge.contracts import FigureEvidence, KnowledgeValidationError
+from knowledge.contracts import DocumentScope, FigureEvidence, KnowledgeValidationError
 from knowledge.services import RagService
 
 
@@ -145,20 +145,22 @@ def create_evidence_tool(
     direct_images: bool = False,
 ):
     @tool(
-        description="已有知识库命中后读取同页原始图表。action=list先返回页内图表目录，按准确图题选择block_id；action=table按row_query关键词读取目标行，保留表头和原始数值；action=figure按query选择指定原图进行核验，主模型模式下原图附在下一次模型输入，独立读取模式下返回视觉解释。历史图片可使用引用目录的anchor_chunk_id和block_id重新选择。必须提供已检索到的anchor_chunk_id，不接受文件路径或任意页码。不能把相邻图或正文四舍五入值代替目标表格。"
+        description="读取已有证据或指定文档的PDF物理页。可提供anchor_chunk_id，或source_file/document_id及page_start/page_end（闭区间，最多5页），两种定位不能混用。action=page读取已保存的页面文字和表格，offset按next_offset续读，图片需另行选择；action=list返回图表目录，再按准确图题选择block_id；action=table按row_query原文关键词读行；action=figure按query选择原图核验。strict_pages=True用于只依据指定页的任务。图片在主模型模式下附在下一次输入。只读取已入库文档，不接受任意文件系统路径。不能把相邻图或正文四舍五入值代替目标表格。"
     )
     async def read_internal_evidence(
-        anchor_chunk_id: str,
-        action: Literal["list", "table", "figure"] = "list",
+        anchor_chunk_id: str = "",
+        action: Literal["list", "table", "figure", "page"] = "list",
         block_id: str | None = None,
         query: str = "",
         row_query: str = "",
         row_start: int = 0,
         row_end: int | None = None,
+        source_file: str | None = None, document_id: str | None = None,
+        page_start: int | None = None, page_end: int | None = None,
+        strict_pages: bool = False, offset: int = 0, max_chars: int = 2000,
     ) -> dict:
         if (
-            not anchor_chunk_id.strip()
-            or len(anchor_chunk_id) > 1024
+            len(anchor_chunk_id) > 1024
             or len(query) > 1000
             or len(row_query) > 200
         ):
@@ -169,6 +171,45 @@ def create_evidence_tool(
                 message="证据参数为空或超过限制",
             )
         try:
+            scope = None
+            if any(value is not None for value in (source_file, document_id, page_start, page_end)):
+                if anchor_chunk_id:
+                    raise KnowledgeValidationError("anchor_chunk_id不能与文档页定位混用")
+                scope = DocumentScope(document_id, source_file, page_start, page_end, strict_pages)
+                anchor_chunk_id = scope.anchor_id()
+            elif anchor_chunk_id.startswith("page_scope:"):
+                scope = DocumentScope.from_anchor(anchor_chunk_id)
+                if strict_pages and not scope.strict_pages:
+                    scope = DocumentScope(scope.document_id, scope.source_file, scope.page_start, scope.page_end, True)
+                    anchor_chunk_id = scope.anchor_id()
+            elif strict_pages and anchor_chunk_id:
+                anchors = await retrieval_service.get_chunks_by_ids([anchor_chunk_id])
+                if not anchors:
+                    raise KnowledgeValidationError("严格页范围定位的原始锚点不可用")
+                metadata = anchors[0].metadata
+                pages = metadata.source_pages or ((metadata.source_page,) if metadata.source_page else ())
+                if not pages or len(set(pages)) != max(pages) - min(pages) + 1:
+                    raise KnowledgeValidationError("严格读取请显式提供文档和连续页范围")
+                scope = DocumentScope(metadata.get("document_id"), metadata.source_file, min(pages), max(pages), True)
+                anchor_chunk_id = scope.anchor_id()
+            if not anchor_chunk_id.strip():
+                raise KnowledgeValidationError("必须提供命中锚点或文档页定位")
+            if action == "page":
+                page = await retrieval_service.read_page_evidence(anchor_chunk_id, offset=offset, max_chars=max_chars)
+                if page is None:
+                    raise KnowledgeValidationError("页面证据不可用")
+                item = {
+                    "chunk_id": "page_evidence_" + hashlib.sha256(f"{anchor_chunk_id}:{offset}:{max_chars}".encode()).hexdigest(),
+                    "anchor_chunk_id": anchor_chunk_id, "source": page.source_file,
+                    "source_pages": list(page.source_pages), "page": page.source_pages[0],
+                    "content": page.content, "doc_type": "text", "supplement_kind": "page",
+                    "offset": offset, "next_offset": page.next_offset,
+                    "content_truncated": page.next_offset is not None, "issues": list(page.issues),
+                }
+                return tool_success(tool_name=NAME, query=query,
+                    data={"results": [item], "has_relevant_content": bool(page.content),
+                          "note": "仅为已保存的原始解析内容；images_not_loaded表示尚未查看图片，可用action=list定位后读图。按next_offset继续，保持同一锚点。"},
+                    meta={"result_kind": "knowledge_retrieval", "scope": asdict(scope) if scope else {"strict_pages": strict_pages}})
             if action == "list" or not block_id:
                 items = await retrieval_service.list_page_evidence(anchor_chunk_id)
                 return tool_success(
@@ -181,6 +222,7 @@ def create_evidence_tool(
                     meta={
                         "result_kind": "evidence_catalog",
                         "anchor_chunk_id": anchor_chunk_id,
+                        "scope": asdict(scope) if scope else None,
                     },
                 )
             if action == "table":

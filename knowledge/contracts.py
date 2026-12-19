@@ -5,6 +5,8 @@ from collections.abc import Iterator, Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
+import base64
+import json
 
 
 class KnowledgeValidationError(ValueError):
@@ -13,6 +15,60 @@ class KnowledgeValidationError(ValueError):
 
 class KnowledgeNotReadyError(RuntimeError):
     """知识语料尚未完成建库，不能读取不完整快照。"""
+
+
+@dataclass(frozen=True)
+class DocumentScope:
+    """文档硬边界与主召回页范围；页码为1起始闭区间。"""
+
+    document_id: str | None = None
+    source_file: str | None = None
+    page_start: int | None = None
+    page_end: int | None = None
+    strict_pages: bool = False
+
+    def __post_init__(self) -> None:
+        for key in ("document_id", "source_file"):
+            value = getattr(self, key)
+            if value is not None:
+                if not isinstance(value, str) or not value.strip() or len(value) > 500:
+                    raise KnowledgeValidationError("文档定位必须为非空且不超过500字符的字符串")
+                object.__setattr__(self, key, value.strip().replace("\\", "/"))
+        if not self.document_id and not self.source_file:
+            raise KnowledgeValidationError("范围查询必须提供document_id或source_file")
+        if not isinstance(self.strict_pages, bool):
+            raise KnowledgeValidationError("strict_pages必须为布尔值")
+        for page in (self.page_start, self.page_end):
+            if page is not None and (isinstance(page, bool) or not isinstance(page, int) or not 1 <= page <= 100000):
+                raise KnowledgeValidationError("页码必须是1至100000的整数")
+        if self.page_end is not None and self.page_start is None:
+            raise KnowledgeValidationError("page_end必须同时提供page_start")
+        if self.page_start is not None and self.page_end is None:
+            object.__setattr__(self, "page_end", self.page_start)
+        if self.page_start is not None and self.page_end < self.page_start:
+            raise KnowledgeValidationError("page_end不能小于page_start")
+
+    def includes_pages(self, pages: tuple[int, ...]) -> bool:
+        if self.page_start is None:
+            return True
+        selected = [self.page_start <= page <= self.page_end for page in pages]
+        return bool(selected) and (all(selected) if self.strict_pages else any(selected))
+
+    def anchor_id(self) -> str:
+        """位置锚点只携带逻辑定位，服务端仍查库校验文档身份。"""
+        raw = json.dumps(asdict(self), ensure_ascii=False, separators=(",", ":")).encode()
+        value = "page_scope:" + base64.urlsafe_b64encode(raw).decode().rstrip("=")
+        if len(value) > 1024:
+            raise KnowledgeValidationError("文档定位过长，请改用document_id")
+        return value
+
+    @classmethod
+    def from_anchor(cls, value: str) -> "DocumentScope":
+        try:
+            encoded = value.removeprefix("page_scope:")
+            return cls(**json.loads(base64.b64decode(encoded + "=" * (-len(encoded) % 4), altchars=b"-_", validate=True)))
+        except (ValueError, TypeError, UnicodeError) as exc:
+            raise KnowledgeValidationError("无效的位置锚点") from exc
 
 
 class ConversionRequestError(KnowledgeValidationError):
@@ -363,6 +419,19 @@ class PageEvidence:
 
 
 @dataclass(frozen=True)
+class PageContent:
+    """原始解析页内容；图片仅列目录，正文以字符偏移续读。"""
+
+    anchor_chunk_id: str
+    source_file: str
+    source_pages: tuple[int, ...]
+    content: str
+    catalog: tuple[PageEvidence, ...] = ()
+    next_offset: int | None = None
+    issues: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class FigureEvidence:
     """仅供适配器临时使用的原图证据，图片不得进入聊天状态。"""
 
@@ -476,6 +545,8 @@ __all__ = [
     "SourceReference",
     "StoredChunk",
     "PageEvidence",
+    "DocumentScope",
+    "PageContent",
     "FigureEvidence",
     "TableEvidence",
     "WarmupStatus",

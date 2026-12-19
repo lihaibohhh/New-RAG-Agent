@@ -17,8 +17,9 @@ class SQLiteBm25CandidateRetrieverAdapter:
             tokenize_lexical_text("知识库检索预热")
         return ready
 
-    def retrieve(self, query: str) -> list[KnowledgeDocument]:
-        return self._store.search_lexical(query, top_k=self._top_k)
+    def retrieve(self, query: str, *, chunk_ids: tuple[str, ...] | None = None) -> list[KnowledgeDocument]:
+        kwargs = {"chunk_ids": chunk_ids} if chunk_ids is not None else {}
+        return self._store.search_lexical(query, top_k=self._top_k, **kwargs)
 
     def invalidate(self) -> None:
         """索引随正文事务提交；不存在需要失效的进程内或 Redis 索引。"""

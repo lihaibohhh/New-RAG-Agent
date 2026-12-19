@@ -12,12 +12,14 @@ from typing import Any
 from knowledge.contracts import KnowledgeValidationError, StoredChunk, TableEvidence
 from knowledge.foundation.document_artifacts import read_document
 from knowledge.rag.infrastructure.page_evidence import page_blocks
+from knowledge.rag.scope import ScopeResolver, evidence_anchor
 
 
 class TableEvidenceReader:
-    def __init__(self, *, corpus: Any, root: str | Path) -> None:
+    def __init__(self, *, corpus: Any, root: str | Path, scope_resolver: ScopeResolver | None = None) -> None:
         self._corpus = corpus
         self._root = Path(root).resolve()
+        self._scope_resolver = scope_resolver
 
     async def read(
         self, anchor_chunk_id: str, *, table_block_id: str | None = None,
@@ -26,7 +28,7 @@ class TableEvidenceReader:
     ) -> tuple[TableEvidence, ...]:
         if not isinstance(anchor_chunk_id, str) or not anchor_chunk_id.strip():
             raise KnowledgeValidationError("anchor_chunk_id不能为空")
-        if anchor_chunk_id.startswith(("table_evidence_","figure_evidence_")):
+        if anchor_chunk_id.startswith(("table_evidence_","figure_evidence_", "page_evidence_")):
             raise KnowledgeValidationError("临时证据ID不能查库，请使用结果中的原始anchor_chunk_id")
         if (
             isinstance(row_start, bool) or not isinstance(row_start, int) or row_start < 0
@@ -38,11 +40,11 @@ class TableEvidenceReader:
             or not isinstance(page_scope,bool) or not isinstance(row_query,str) or len(row_query)>200
         ):
             raise KnowledgeValidationError("表格行范围或读取预算无效")
-        anchors = await self._corpus.get_chunks_by_ids([anchor_chunk_id])
-        if not anchors:
+        anchor = await evidence_anchor(self._corpus, anchor_chunk_id, self._scope_resolver)
+        if anchor is None:
             return ()
         return await asyncio.to_thread(
-            self._read, anchors[0], table_block_id, row_start, row_end, max_chars, page_scope, row_query
+            self._read, anchor, table_block_id, row_start, row_end, max_chars, page_scope, row_query
         )
 
     def _read(self, anchor: StoredChunk, target, start, end, budget, page_scope=False, row_query=""):

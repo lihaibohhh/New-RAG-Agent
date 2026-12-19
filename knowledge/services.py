@@ -13,10 +13,14 @@ from knowledge.contracts import (
     TableEvidence,
     PageEvidence,
     FigureEvidence,
+    DocumentScope,
+    PageContent,
 )
 
 
 class RagService(Protocol):
+    async def read_page_evidence(self, anchor_chunk_id: str, *, offset: int = 0, max_chars: int = 4000) -> PageContent | None: ...
+
     async def list_page_evidence(self, anchor_chunk_id: str) -> tuple[PageEvidence, ...]: ...
 
     async def read_figure_evidence(self, anchor_chunk_id: str, figure_block_id: str) -> FigureEvidence | None: ...
@@ -37,6 +41,7 @@ class RagService(Protocol):
         filters: dict[str, Any] | None = None,
         use_query_cache: bool = True,
         retrieval_mode: str = "hybrid",
+        scope: DocumentScope | None = None,
     ) -> RetrievalResult: ...
 
     async def evaluation_search(
@@ -47,6 +52,7 @@ class RagService(Protocol):
         filters: dict[str, Any] | None = None,
         retrieval_mode: str = "hybrid",
         use_query_cache: bool = False,
+        scope: DocumentScope | None = None,
     ) -> EvaluationRetrievalResult: ...
 
     async def start_warmup(self, force: bool = False) -> dict[str, Any]: ...

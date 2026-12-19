@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import asdict
 from langchain_core.tools import tool
 
-from knowledge.contracts import KnowledgeValidationError, RetrievalResult
+from knowledge.contracts import DocumentScope, KnowledgeValidationError, RetrievalResult
 from knowledge.services import RagService
 from agent_tools.contracts.results import tool_error as _err
 from agent_tools.contracts.results import tool_success as _ok
@@ -26,6 +27,9 @@ _DESCRIPTION = (
     "\n【读表】已有表格证据提示时，传table_chunk_id及table_block_id读取父表，"
     "row_start/row_end采用0起始右开区间；可按next_row_start继续读取。"
     "部分行不能用于全表计数、筛选或排名，未知期间/单位不得猜测。"
+    "\n【限定范围】可传source_file或document_id及page_start/page_end，在指定文档和PDF物理页闭区间内双路召回。"
+    "默认允许同文档邻接上下文跨页；用户明确只依据指定页时传strict_pages=True。"
+    "指定位置直接读取请用read_internal_evidence(action=page)，不要用搜索代替全页读取。"
 )
 
 
@@ -54,6 +58,9 @@ def create_rag_tool(
         query: str = "", table_chunk_id: str | None = None,
         table_block_id: str | None = None, row_start: int = 0,
         row_end: int | None = None,
+        source_file: str | None = None, document_id: str | None = None,
+        page_start: int | None = None, page_end: int | None = None,
+        strict_pages: bool = False,
     ) -> dict:
         """调用已注入的 RagService，并转换为 Tool 返回结构。"""
         q = (query or "").strip()
@@ -66,7 +73,12 @@ def create_rag_tool(
             )
 
         try:
+            scope = None
+            if any(value is not None for value in (source_file, document_id, page_start, page_end)) or strict_pages:
+                scope = DocumentScope(document_id, source_file, page_start, page_end, strict_pages)
             if table_chunk_id is not None:
+                if scope is not None:
+                    raise KnowledgeValidationError("兼容读表不能同时指定搜索范围；请使用read_internal_evidence")
                 items = await retrieval_service.read_table_evidence(
                     table_chunk_id, table_block_id=table_block_id,
                     row_start=row_start, row_end=row_end, max_chars=2000,
@@ -78,8 +90,11 @@ def create_rag_tool(
                     meta={"result_kind": "knowledge_retrieval", "stage": "table_read",
                           "has_relevant_content": bool(items), "retrieved_count": len(items)},
                 )
-            result = await retrieval_service.search(q, top_k=3)
-            return _to_tool_payload(result)
+            result = await retrieval_service.search(q, top_k=3, **({"scope": scope} if scope else {}))
+            payload = _to_tool_payload(result)
+            if scope is not None:
+                payload["meta"]["scope"] = asdict(scope)
+            return payload
         except KnowledgeValidationError as exc:
             return _err(
                 tool_name=TOOL_NAME,

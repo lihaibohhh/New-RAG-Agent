@@ -9,6 +9,7 @@ from typing import Any
 from langchain_core.messages import ToolMessage
 
 from react_agent.agent.tool_flow import decode_retrieval_outcome
+from react_agent.agent.context_management.visibility import evidence_view, has_evidence_body
 
 
 logger = logging.getLogger(__name__)
@@ -228,14 +229,14 @@ def render_historical_evidence_index(
     for record in visible:
         lines.append(
             json.dumps(
-                {
+                evidence_view({
                     "query": list(record.get("queries", []))[-1:] or [],
                     "source_file": record.get("source"),
                     "source_page": record.get("page"),
                     **({"source_pages": record["source_pages"]} if record.get("source_pages") else {}),
                     **({"chunk_id": record.get("chunk_id")} if include_locators else {}),
                     "retrieval_status": "retrieved",
-                },
+                }),
                 ensure_ascii=False,
                 separators=(",", ":"),
             )
@@ -266,9 +267,12 @@ def render_evidence_index(
     for record in visible_records:
         original_excerpt = str(record.get("excerpt", ""))
         excerpt = original_excerpt[: max(0, max_excerpt_chars)]
+        if excerpt and not has_evidence_body(excerpt):
+            omitted_count += 1
+            continue
         lines.append(
             json.dumps(
-                {
+                evidence_view({
                     "chunk_id": record.get("chunk_id"),
                     "source": record.get("source"),
                     "page": record.get("page"),
@@ -277,7 +281,7 @@ def render_evidence_index(
                     "excerpt": excerpt,
                     "excerpt_truncated": bool(record.get("excerpt_truncated"))
                     or len(excerpt) < len(original_excerpt),
-                },
+                }),
                 ensure_ascii=False,
                 separators=(",", ":"),
             )

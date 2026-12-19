@@ -813,8 +813,8 @@ def test_finalization_context_recovers_rag_evidence_from_tool_message() -> None:
         str(getattr(message, "content", "")) for message in context.messages
     )
     assert "公司预计资本开支为 520 亿元" in rendered
-    assert '"source":"report.pdf"' in rendered
-    assert '"page":8' in rendered
+    assert "[来源：report.pdf 第8页]" in rendered
+    assert '"source"' not in rendered and '"page"' not in rendered
     assert not any(isinstance(message, ToolMessage) for message in context.messages)
 
 
@@ -888,7 +888,7 @@ def test_finalization_context_prefers_full_rag_tool_evidence_over_ledger() -> No
         for message in context.messages
     )
     assert "【关键结论位于正文末尾】" in rendered
-    assert rendered.count('"source":"report.pdf"') == 1
+    assert rendered.count("[来源：report.pdf 第8页]") == 1
     assert "chunk_id" not in rendered
     assert "rag-1" not in rendered
     assert "query_internal_knowledge" not in rendered
@@ -931,8 +931,8 @@ def test_finalization_context_uses_turn_evidence_when_tool_result_is_unavailable
         for message in context.messages
     )
     assert "账本中的回退证据" in rendered
-    assert '"source":"report.pdf"' in rendered
-    assert '"page":8' in rendered
+    assert "[来源：report.pdf 第8页]" in rendered
+    assert '"source"' not in rendered and '"page"' not in rendered
     assert "chunk_id" not in rendered
 
 
@@ -1467,8 +1467,8 @@ def test_budget_projects_rag_body_but_keeps_visible_provenance() -> None:
     assert visible["ok"] is True
     assert visible["meta"]["context_truncated"] is True
     assert result["chunk_id"] == "report::1"
-    assert result["source"] == "report.pdf"
-    assert result["page"] == 1
+    assert result["content"].startswith("[来源：report.pdf 第1页]\n")
+    assert "source" not in result and "page" not in result
     assert result["content_truncated"] is True
     assert messages[-1].content == content
 

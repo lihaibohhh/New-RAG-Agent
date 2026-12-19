@@ -7,6 +7,8 @@ from typing import Any, Literal, Mapping, TypeVar
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from knowledge.contracts import (
+    DocumentScope,
+    PageContent,
     EvaluationCandidate,
     EvaluationRetrievalResult,
     IngestionReport,
@@ -49,6 +51,7 @@ class SearchRequest(_TransportModel):
     top_k: int = Field(default=3, ge=1, le=10)
     filters: dict[str, Any] | None = None
     use_query_cache: bool = True
+    scope: DocumentScope | None = None
     retrieval_mode: Literal["hybrid", "bm25", "vector"] = "hybrid"
 
 
@@ -56,6 +59,7 @@ class EvaluationSearchRequest(_TransportModel):
     query: str = Field(min_length=1, max_length=2000)
     top_k: int = Field(default=3, ge=1, le=10)
     filters: dict[str, Any] | None = None
+    scope: DocumentScope | None = None
     retrieval_mode: Literal["hybrid", "bm25", "vector"] = "hybrid"
 
 
@@ -173,6 +177,24 @@ class TableEvidenceRequest(_TransportModel):
 class PageEvidenceRequest(_TransportModel):
     anchor_chunk_id: str = Field(min_length=1,max_length=1024)
     figure_block_id: str | None = Field(default=None,min_length=1,max_length=2048)
+
+
+class PageContentRequest(_TransportModel):
+    anchor_chunk_id: str = Field(min_length=1, max_length=1024)
+    offset: int = Field(default=0, ge=0)
+    max_chars: int = Field(default=4000, ge=512, le=16000)
+
+
+class PageContentResponse(_TransportModel):
+    item: PageContent | None = None
+
+
+def page_content_to_payload(item: PageContent | None) -> dict[str, Any]:
+    return PageContentResponse(item=item).model_dump(mode="json")
+
+
+def page_content_from_payload(payload: Mapping[str, Any]) -> PageContent | None:
+    return _validate(PageContentResponse, payload).item
 
 
 class PageEvidencePayload(_TransportModel):
@@ -571,6 +593,10 @@ __all__ = [
     "StoredChunkPayload",
     "TableEvidenceRequest",
     "PageEvidenceRequest",
+    "PageContentRequest",
+    "PageContentResponse",
+    "page_content_to_payload",
+    "page_content_from_payload",
     "PageEvidenceResponse",
     "FigureEvidenceResponse",
     "page_evidence_to_payload",

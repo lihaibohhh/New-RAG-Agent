@@ -9,6 +9,7 @@ from collections.abc import Iterable, Sequence
 from typing import Any
 
 from knowledge.contracts import (
+    DocumentScope,
     EvaluationCandidate,
     EvaluationRetrievalResult,
     KnowledgeDocument,
@@ -27,6 +28,7 @@ from knowledge.rag.contracts import (
     TitleEvidenceResolverPort,
     VectorCandidateRetrieverPort,
 )
+from knowledge.rag.scope import ScopeResolver
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +51,7 @@ class RetrievalApplicationService:
         reranker_batch_size: int = 1,
         device: str = "unknown",
         title_evidence_resolver: TitleEvidenceResolverPort | None = None,
+        scope_resolver: ScopeResolver | None = None,
     ) -> None:
         self._cache = cache
         self._vector = vector_retriever
@@ -62,6 +65,7 @@ class RetrievalApplicationService:
         self._reranker_batch_size = max(1, int(reranker_batch_size))
         self._device = str(device or "unknown")
         self._title_evidence = title_evidence_resolver
+        self._scope_resolver = scope_resolver
 
     async def search(
         self,
@@ -71,12 +75,14 @@ class RetrievalApplicationService:
         filters: dict[str, Any] | None = None,
         use_query_cache: bool = True,
         retrieval_mode: str = "hybrid",
+        scope: DocumentScope | None = None,
     ) -> RetrievalResult:
         total_started = time.perf_counter()
         request = RetrievalRequest(query=query, top_k=top_k, filters=filters).normalized()
         mode = self._normalize_mode(retrieval_mode)
         timings: dict[str, float] = {}
-        cache_enabled = use_query_cache and request.filters is None and mode == "hybrid"
+        chunk_ids = await self._scope_ids(scope)
+        cache_enabled = use_query_cache and request.filters is None and mode == "hybrid" and scope is None
 
         stage_started = time.perf_counter()
         cache_lookup = (
@@ -102,7 +108,7 @@ class RetrievalApplicationService:
             )
 
         trace = await self._retrieve_with_trace(
-            request.query, filters=request.filters, mode=mode
+            request.query, filters=request.filters, mode=mode, chunk_ids=chunk_ids,
         )
         timings.update(trace.timings)
         candidates = list(trace.filtered_candidates)
@@ -126,9 +132,14 @@ class RetrievalApplicationService:
         timings["rerank"] = round(time.perf_counter() - stage_started, 4)
         if self._title_evidence is not None:
             stage_started = time.perf_counter()
+            original_documents = documents
             documents = await self._title_evidence.resolve(
                 request.query, documents, top_k=request.top_k, filters=request.filters,
             )
+            if chunk_ids is not None:
+                allowed = set(chunk_ids)
+                documents = list({d.metadata.chunk_id: d for d in [*documents, *original_documents]
+                                  if d.metadata.chunk_id in allowed}.values())
             timings["title_evidence"] = round(time.perf_counter() - stage_started, 4)
         if cache_enabled:
             stage_started = time.perf_counter()
@@ -166,6 +177,7 @@ class RetrievalApplicationService:
         filters: dict[str, Any] | None = None,
         retrieval_mode: str = "hybrid",
         use_query_cache: bool = False,
+        scope: DocumentScope | None = None,
     ) -> EvaluationRetrievalResult:
         """返回各阶段快照；单路召回模式只保留给评测对比。"""
         if use_query_cache:
@@ -173,8 +185,9 @@ class RetrievalApplicationService:
         total_started = time.perf_counter()
         request = RetrievalRequest(query=query, top_k=top_k, filters=filters).normalized()
         mode = self._normalize_mode(retrieval_mode)
+        chunk_ids = await self._scope_ids(scope)
         trace = await self._retrieve_with_trace(
-            request.query, filters=request.filters, mode=mode
+            request.query, filters=request.filters, mode=mode, chunk_ids=chunk_ids,
         )
         candidates = list(trace.filtered_candidates)
         rerank_input = candidates[: self._rerank_candidates]
@@ -193,6 +206,10 @@ class RetrievalApplicationService:
                 request.query, reranked[: max(request.top_k, self._rerank_top_n)],
                 top_k=request.top_k, filters=request.filters,
             )
+        if chunk_ids is not None:
+            allowed = set(chunk_ids)
+            final_documents = list({d.metadata.chunk_id: d for d in [*final_documents, *reranked]
+                                    if d.metadata.chunk_id in allowed}.values())[:request.top_k]
         stages = {
             "bm25": self._snapshots(trace.bm25_candidates),
             "vector": self._snapshots(trace.vector_candidates),
@@ -236,14 +253,18 @@ class RetrievalApplicationService:
         *,
         filters: dict[str, Any] | None,
         mode: str,
+        chunk_ids: tuple[str, ...] | None = None,
     ) -> CandidateRetrievalTrace:
         total_started = time.perf_counter()
         timings: dict[str, float] = {}
         degraded_sources: list[str] = []
+        if chunk_ids is not None and not chunk_ids:
+            return CandidateRetrievalTrace(retrieval_mode=mode)
+        scope_args = {"chunk_ids": chunk_ids} if chunk_ids is not None else {}
 
         if mode == "vector":
             started = time.perf_counter()
-            documents = await asyncio.to_thread(self._vector.retrieve, query)
+            documents = await asyncio.to_thread(self._vector.retrieve, query, **scope_args)
             timings["vector"] = round(time.perf_counter() - started, 4)
             filtered = self._timed_filter(documents, filters, timings)
             timings["total"] = round(time.perf_counter() - total_started, 4)
@@ -261,7 +282,7 @@ class RetrievalApplicationService:
         if mode == "bm25":
             started = time.perf_counter()
             documents = (
-                await asyncio.to_thread(self._bm25.retrieve, query)
+                await asyncio.to_thread(self._bm25.retrieve, query, **scope_args)
                 if bm25_available
                 else []
             )
@@ -288,7 +309,7 @@ class RetrievalApplicationService:
         if not bm25_available:
             bm25_documents: list[KnowledgeDocument] = []
             vector_documents, vector_error = await retrieve_source(
-                "vector", lambda: self._vector.retrieve(query)
+                "vector", lambda: self._vector.retrieve(query, **scope_args)
             )
             if vector_error is not None:
                 raise vector_error
@@ -296,8 +317,8 @@ class RetrievalApplicationService:
         else:
             (bm25_documents, bm25_error), (vector_documents, vector_error) = (
                 await asyncio.gather(
-                    retrieve_source("bm25", lambda: self._bm25.retrieve(query)),
-                    retrieve_source("vector", lambda: self._vector.retrieve(query)),
+                    retrieve_source("bm25", lambda: self._bm25.retrieve(query, **scope_args)),
+                    retrieve_source("vector", lambda: self._vector.retrieve(query, **scope_args)),
                 )
             )
             if bm25_error is not None and vector_error is not None:
@@ -330,6 +351,13 @@ class RetrievalApplicationService:
             degraded_sources=tuple(degraded_sources),
             timings=timings,
         )
+
+    async def _scope_ids(self, scope: DocumentScope | None) -> tuple[str, ...] | None:
+        if scope is None:
+            return None
+        if self._scope_resolver is None:
+            raise KnowledgeValidationError("当前服务未启用范围检索")
+        return (await self._scope_resolver.resolve(scope)).chunk_ids
 
     async def warmup(self) -> WarmupStatus:
         started = time.perf_counter()

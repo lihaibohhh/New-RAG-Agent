@@ -87,6 +87,10 @@ async def expand_neighbor_context(
         if reader is None:
             continue
         try:
+            payload = decode_tool_result(message.content)
+            scope = (payload.get("meta") or {}).get("scope") or {}
+            if scope.get("strict_pages"):
+                continue
             outcome = decode_retrieval_outcome(message.content)
             if outcome is None or not outcome.ok or not outcome.evidence:
                 continue

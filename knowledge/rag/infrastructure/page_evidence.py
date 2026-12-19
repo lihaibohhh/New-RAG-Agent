@@ -5,21 +5,25 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import json
 from io import BytesIO
 from pathlib import Path
 import re
 from typing import Any
 
 from knowledge.contracts import (
+    DocumentScope,
     FigureEvidence,
     KnowledgeValidationError,
     PageEvidence,
+    PageContent,
     StoredChunk,
 )
 from knowledge.foundation.document_artifacts import FIGURE_NOISE_PREFIX, read_document
 from knowledge.foundation.pdf_images import PdfCropRef
 from knowledge.rag.infrastructure.image_rendering import ImageRenderService
 from knowledge.settings import ImageEvidenceSettings
+from knowledge.rag.scope import ScopeResolver, evidence_anchor
 
 
 def page_blocks(
@@ -123,14 +127,26 @@ def descriptor(block: dict, document: dict) -> PageEvidence:
     )
 
 
+def scoped_context_document(anchor: StoredChunk, document: dict) -> dict:
+    """严格页模式的题注、图例及关联文字也不得来自范围外。"""
+    if not anchor.chunk_id.startswith("page_scope:") or not DocumentScope.from_anchor(anchor.chunk_id).strict_pages:
+        return document
+    allowed = set(anchor.metadata.source_pages)
+    return {**document, "blocks": [b for b in document.get("blocks", [])
+        if {r["page"] for r in b.get("info", {}).get("regions", [])}
+        and {r["page"] for r in b["info"]["regions"]} <= allowed]}
+
+
 class PageEvidenceReader:
     def __init__(
         self, *, corpus: Any, root: str | Path,
         source_root: str | Path | None = None,
         image_config: ImageEvidenceSettings | None = None,
+        scope_resolver: ScopeResolver | None = None,
     ) -> None:
         self._corpus = corpus
         self._root = Path(root).resolve()
+        self._scope_resolver = scope_resolver
         self._images = ImageRenderService(image_config or ImageEvidenceSettings(), source_root=source_root)
 
     async def _anchor(self, anchor_chunk_id: str):
@@ -140,14 +156,14 @@ class PageEvidenceReader:
             or len(anchor_chunk_id) > 1024
         ):
             raise KnowledgeValidationError("anchor_chunk_id无效")
-        if anchor_chunk_id.startswith(("table_evidence_", "figure_evidence_")):
+        if anchor_chunk_id.startswith(("table_evidence_", "figure_evidence_", "page_evidence_")):
             raise KnowledgeValidationError(
                 "这是临时证据ID，请使用结果里的原始anchor_chunk_id"
             )
-        items = await self._corpus.get_chunks_by_ids([anchor_chunk_id])
-        if not items or not items[0].metadata.get("document_id"):
+        anchor = await evidence_anchor(self._corpus, anchor_chunk_id, self._scope_resolver)
+        if anchor is None or not anchor.metadata.get("document_id"):
             return None
-        return items[0]
+        return anchor
 
     async def list(self, anchor_chunk_id: str) -> tuple[PageEvidence, ...]:
         anchor = await self._anchor(anchor_chunk_id)
@@ -160,7 +176,59 @@ class PageEvidenceReader:
         blocks = page_blocks(anchor, document)
         if len(blocks) > 32:
             raise KnowledgeValidationError("页内图表过多，请检索到更具体的页面")
-        return tuple(descriptor(b, document) for b in blocks)
+        context_document = scoped_context_document(anchor, document)
+        return tuple(descriptor(b, context_document) for b in blocks)
+
+    async def read_page(self, anchor_chunk_id: str, *, offset: int = 0, max_chars: int = 4000) -> PageContent | None:
+        if (isinstance(offset, bool) or not isinstance(offset, int) or offset < 0
+                or isinstance(max_chars, bool) or not isinstance(max_chars, int) or not 512 <= max_chars <= 16000):
+            raise KnowledgeValidationError("页内容偏移或读取预算无效")
+        anchor = await self._anchor(anchor_chunk_id)
+        if anchor is None:
+            return None
+        return await asyncio.to_thread(self._read_page, anchor, offset, max_chars)
+
+    def _read_page(self, anchor, offset, max_chars):
+        from knowledge.rag.infrastructure.table_evidence import _render
+
+        document = read_document(self._root, anchor.metadata["document_id"])
+        pages = set(anchor.metadata.source_pages or (anchor.metadata.source_page,))
+        if not pages or len(pages) > 5 or None in pages:
+            raise KnowledgeValidationError("页内容读取须定位连续1至5页")
+        if document.get("page_count") and max(pages) > document["page_count"]:
+            raise KnowledgeValidationError("指定页码超过文档页数")
+        charts = page_blocks(anchor, document)
+        if len(charts) > 32:
+            raise KnowledgeValidationError("页内图表过多，请定位更具体的页面")
+        parts, issues = [], []
+        for block in document.get("blocks", []):
+            info = block.get("info", {})
+            owned = {r["page"] for r in info.get("regions", [])}
+            if not owned or not owned <= pages:
+                continue
+            label = "、".join(map(str, sorted(owned)))
+            if info.get("quality_state") != "usable":
+                issues.append("parsed_blocks_need_verification")
+            if block.get("kind") == "text":
+                parts.append(f"[第{label}页原始解析文字]\n" + block.get("text", ""))
+            elif block.get("kind") == "table":
+                evidence = _render(document, block, anchor.chunk_id, 0, None,
+                                   max(4000, 2 * len(json.dumps(block, ensure_ascii=False))))
+                parts.append(f"[第{label}页表格]\n" + evidence.content)
+                issues.extend(evidence.issues)
+            elif block.get("kind") == "figure":
+                parts.append(f"[第{label}页图片：仅列目录，尚未读取原图]")
+                issues.append("images_not_loaded")
+        content = "\n\n".join(parts)
+        if offset > len(content):
+            raise KnowledgeValidationError("offset超过当前页面内容长度")
+        end = min(offset + max_chars, len(content))
+        if not content:
+            issues.append("no_parsed_content")
+        context_document = scoped_context_document(anchor, document)
+        return PageContent(anchor.chunk_id, document["source_file"], tuple(sorted(pages)),
+                           content[offset:end], tuple(descriptor(b, context_document) for b in charts),
+                           end if end < len(content) else None, tuple(dict.fromkeys(issues)))
 
     async def figure(
         self, anchor_chunk_id: str, figure_block_id: str
@@ -187,12 +255,13 @@ class PageEvidenceReader:
         else:
             raw = await asyncio.to_thread(self._saved_image, asset)
             asset_id, digest, media_type = asset["asset_id"], asset["sha256"], asset["media_type"]
+        context_document = scoped_context_document(anchor, document)
         return FigureEvidence(
             anchor.chunk_id, document["document_id"], figure_block_id,
             document["source_file"],
             tuple(sorted({r["page"] for r in block["info"]["regions"]})),
             asset_id, digest, media_type, base64.b64encode(raw).decode("ascii"),
-            context_text(block, document), block["info"].get("quality_state", "usable"),
+            context_text(block, context_document), block["info"].get("quality_state", "usable"),
         )
 
     def _target(self, anchor, identifier):

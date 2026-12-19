@@ -14,6 +14,7 @@ from react_agent.agent.context_management import (
     ContextBudget, EvidenceSnapshot, TurnMemory, build_finalization_context, build_model_context,
 )
 from react_agent.agent.context_management.images import with_image_reference_index
+from react_agent.agent.context_management.evidence import render_evidence_index
 from react_agent.agent.context_management.projection import project_tool_content
 from react_agent.agent.contracts.state import State
 
@@ -50,7 +51,8 @@ async def test_active_model_can_read_catalog_target_without_seeing_fingerprints(
     context = build_model_context(state, config(), system_prompt="系统", directive=None)
     visible = json.loads(context.messages[-1].content)
     target = visible["data"]["items"][0]
-    assert target["source_pages"] == [33] and target["header_preview"] == "年份 | 数量"
+    assert target["content"] == "[来源：report.pdf 第33页]"
+    assert "source_pages" not in target and target["header_preview"] == "年份 | 数量"
     assert target["quality_state"] == "uncertain"
     assert "sha256" not in context.messages[-1].content
     assert "timings" not in visible["meta"]
@@ -99,7 +101,8 @@ def test_finalizer_hides_locators_but_preserves_source_body_and_evidence_limits(
         assert value not in rendered
     assert "数量约4个" in rendered and "业务字段sha256" in rendered
     assert "不是全表" in rendered and "table_headers_unknown" in rendered
-    assert '"source_pages":[23,24]' in rendered and '"excerpt_truncated":true' in rendered
+    assert "report.pdf 第23、24页" in rendered and '"excerpt_truncated":true' in rendered
+    assert '"source_pages"' not in rendered and '"source"' not in rendered
     assert '"uncertain":true' in rendered
     assert state.messages[-1].content == original
 
@@ -137,6 +140,9 @@ def test_history_image_catalog_is_task_scoped_and_does_not_expose_integrity_fiel
     if has_catalog:
         assert "anchor_chunk_id" in content and "figure_block_id" in content
         assert "ERP.pdf" in content
+        catalog = json.loads(next(line for line in content.splitlines() if line.startswith("[{")))
+        assert catalog[0]["content"] == "[来源：ERP.pdf 第33页]"
+        assert "source_file" not in catalog[0] and "source_pages" not in catalog[0]
     assert state.messages[-1].content == question and state.image_references == [ref]
 
 
@@ -180,4 +186,78 @@ def test_finalizer_does_not_reintroduce_history_ids_during_budget_projection(wit
     rendered = str(context.messages)
     assert "old.pdf" in rendered
     assert "history-internal" not in rendered and "tool_message_id" not in rendered
+    assert "source_file" not in rendered and "source_page" not in rendered
     assert state.conversation_evidence[0]["chunk_id"] == "history-internal"
+
+
+@pytest.mark.parametrize("prefixed", [False, True])
+def test_model_input_has_one_inline_source_and_keeps_raw_retrieval_intact(prefixed):
+    prefix = "[来源：多页报告.pdf 第1、3页]"
+    body = "原始值：12.345亿元；表头与单位待核验。"
+    item = {"chunk_id": "anchor", "source": "多页报告.pdf", "page": 1,
+            "source_pages": [3, 1, 3], "doc_type": "table", "uncertain": True,
+            "content": prefix + "\n" + body if prefixed else body}
+    state = state_with_payload({
+        "ok": True, "tool": "query_internal_knowledge", "query": "数值",
+        "data": {"results": [item], "has_relevant_content": True},
+        "meta": {"result_kind": "knowledge_retrieval"},
+    })
+    original = state.messages[-1].content
+    context = build_model_context(state, config(), system_prompt="系统", directive=None)
+    result = json.loads(context.messages[-1].content)["data"]["results"][0]
+    assert result["content"] == prefix + "\n" + body
+    assert result["content"].count("[来源：") == 1 and result["uncertain"] is True
+    assert result["chunk_id"] == "anchor"
+    assert not {"source", "source_file", "page", "source_page", "source_pages"} & result.keys()
+    assert state.messages[-1].content == original
+
+
+def test_index_omits_a_prefix_that_consumed_the_entire_excerpt():
+    source = "长报告名称" * 80 + ".pdf"
+    record = {"source": source, "page": 23, "chunk_id": "anchor",
+              "excerpt": f"[来源：{source} 第23页]\n实际内容"}
+    rendered = render_evidence_index([record], max_excerpt_chars=120)
+    assert source not in rendered and "[来源：" not in rendered
+    assert "另有 1 条候选片段未纳入索引" in rendered
+    assert record["source"] == source
+
+
+@pytest.mark.parametrize("limit", [256, 512, 1024, 2048])
+def test_budget_never_sends_a_truncated_source_as_evidence(limit):
+    source = "长报告名称" * 20 + ".pdf"
+    prefix = f"[来源：{source} 第23页]"
+    payload = {
+        "ok": True, "tool": "query_internal_knowledge", "query": "指标",
+        "data": {"results": [{"chunk_id": "anchor", "source": source, "page": 23,
+                              "content": prefix + "\n" + "实际证据内容" * 500}],
+                 "has_relevant_content": True},
+        "meta": {"result_kind": "knowledge_retrieval"},
+    }
+    visible = json.loads(project_tool_content(json.dumps(payload, ensure_ascii=False), limit))
+    for item in visible["data"]["results"]:
+        assert item["content"].startswith(prefix + "\n")
+        assert item["content"].split("\n", 1)[1].strip()
+        assert "source" not in item and "page" not in item
+    if not visible["data"]["results"]:
+        assert visible["meta"]["retrieval_hit"] is True
+        assert visible["meta"]["omitted_results"] == 1
+
+
+@pytest.mark.parametrize("content", [
+    "[来源：report.pdf 第23页]", "[来源：report.pdf 第", "[来源：report.pdf 第23页]\n…",
+])
+def test_source_without_body_is_omitted_from_agent_and_finalizer(content):
+    state = state_with_payload({
+        "ok": True, "tool": "query_internal_knowledge", "query": "指标",
+        "data": {"results": [{"chunk_id": "anchor", "source": "report.pdf", "page": 23,
+                              "content": content}], "has_relevant_content": True},
+        "meta": {"result_kind": "knowledge_retrieval"},
+    })
+    original = state.messages[-1].content
+    context = build_model_context(state, config(), system_prompt="系统", directive=None)
+    result = json.loads(context.messages[-1].content)
+    assert result["data"]["results"] == [] and result["meta"]["omitted_results"] == 1
+    final = build_finalization_context(state, config(), system_prompt="系统", directive=None)
+    assert "report.pdf" not in final.messages[-1].content
+    assert "不得据此断言其内容" in final.messages[-1].content
+    assert state.messages[-1].content == original

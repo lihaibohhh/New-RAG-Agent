@@ -188,18 +188,22 @@ def bound_retrieval_payload(payload: dict[str, Any], max_chars: int) -> str:
         if not body:
             continue
         item = {key: value for key, value in raw.items() if key != "content"}
-        if raw.get("supplement_kind") == "table":
+        if raw.get("supplement_kind") in {"table", "page"}:
             item["content"] = body
             data["results"].append(item)
             meta["visible_results"] = meta["kept_results"] = len(data["results"])
             while _retrieval_json_length(payload) > budget and optional_meta:
                 meta.pop(optional_meta.pop(0), None)
             if _retrieval_json_length(payload) > budget:
-                item.update(
-                    content="表格正文因工具结果预算未展示；请按anchor_chunk_id、table_block_id及较小行范围继续读取。",
-                    content_truncated=True,
-                    next_row_start=raw.get("row_start", 0),
-                )
+                if raw.get("supplement_kind") == "page":
+                    item.update(content="页面正文因预算未展示；请保持原始锚点和offset，减小max_chars重读。",
+                                content_truncated=True, next_offset=raw.get("offset", 0))
+                else:
+                    item.update(
+                        content="表格正文因工具结果预算未展示；请按anchor_chunk_id、table_block_id及较小行范围继续读取。",
+                        content_truncated=True,
+                        next_row_start=raw.get("row_start", 0),
+                    )
             if _retrieval_json_length(payload) > budget:
                 data["results"].pop()
                 meta["visible_results"] = meta["kept_results"] = len(data["results"])
@@ -229,7 +233,7 @@ def bound_retrieval_payload(payload: dict[str, Any], max_chars: int) -> str:
 
     for index, body in enumerate(bodies):
         item = data["results"][index]
-        if item.get("supplement_kind") == "table":
+        if item.get("supplement_kind") in {"table", "page"}:
             continue
         remaining_items = len(bodies) - index
         baseline = _retrieval_json_length(payload)
@@ -673,10 +677,20 @@ async def _execute_tool_calls(
 
 def _normalized_query(tool_call: Any) -> str:
     args = tool_call.get("args", {}) if isinstance(tool_call, dict) else {}
-    if isinstance(args,dict) and args.get("anchor_chunk_id") is not None:
+    scope_keys = ("source_file", "document_id", "page_start", "page_end", "strict_pages")
+    scope_values = [args.get(key) for key in scope_keys] if isinstance(args, dict) else []
+    has_scope = any(value is not None for value in scope_values[:4]) or (
+        isinstance(args, dict) and bool(args.get("strict_pages"))
+    )
+    if scope_values:
+        scope_values[-1] = args.get("strict_pages", False)
+        if scope_values[2] is not None and scope_values[3] is None:
+            scope_values[3] = scope_values[2]
+    if isinstance(args,dict) and (args.get("anchor_chunk_id") is not None or tool_call.get("name") == "read_internal_evidence"):
         return "evidence_read:"+json.dumps([args.get("anchor_chunk_id"),args.get("action","list"),
             args.get("block_id"),args.get("query",""),args.get("row_query",""),
-            args.get("row_start",0),args.get("row_end")],ensure_ascii=True,separators=(",",":"))
+            args.get("row_start",0),args.get("row_end"),args.get("offset",0),args.get("max_chars",2000),
+            *scope_values],ensure_ascii=True,separators=(",",":"))
     if isinstance(args, dict) and args.get("table_chunk_id") is not None:
         # 行范围是读表操作的一部分；不同页可续读，相同范围仍受重复拦截。
         return "table_read:" + json.dumps(
@@ -684,7 +698,8 @@ def _normalized_query(tool_call: Any) -> str:
              args.get("row_start", 0), args.get("row_end")],
             ensure_ascii=True, separators=(",", ":"),
         )
-    return " ".join(_tool_query(tool_call).casefold().split())
+    query = " ".join(_tool_query(tool_call).casefold().split())
+    return query + ":scope:" + json.dumps(scope_values, ensure_ascii=True) if has_scope else query
 
 
 def _previous_tool_queries(messages: list[AnyMessage]) -> set[tuple[str, str]]:
@@ -703,7 +718,7 @@ def _previous_tool_queries(messages: list[AnyMessage]) -> set[tuple[str, str]]:
         query = str(payload.get("query") or "") if payload else ""
         normalized = " ".join(query.casefold().split())
         call = calls.get(message.tool_call_id)
-        if call and isinstance(call.get("args"), dict) and any(call["args"].get(k) is not None for k in ("table_chunk_id","anchor_chunk_id")):
+        if call and isinstance(call.get("args"), dict):
             normalized = _normalized_query(call)
         if normalized:
             seen.add((getattr(message, "name", "") or "", normalized))

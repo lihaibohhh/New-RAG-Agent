@@ -41,15 +41,19 @@ class ChromaCandidateRetriever:
                 self._collection = collection
         return self._collection
 
-    def retrieve(self, query: str) -> list[KnowledgeDocument]:
+    def retrieve(self, query: str, *, chunk_ids: tuple[str, ...] | None = None) -> list[KnowledgeDocument]:
+        if chunk_ids is not None and not chunk_ids:
+            return []
         self._store.require_ready()
         collection = self._get_collection()
         count = collection.count()
         if not count:
             return []
         embedding = self._embedding_provider().embed_query(query)
+        scope_args = {"ids": list(chunk_ids)} if chunk_ids is not None else {}
         result = collection.query(
-            query_embeddings=[embedding], n_results=min(self._top_k, count), include=[],
+            query_embeddings=[embedding], n_results=min(self._top_k, count, len(chunk_ids) if chunk_ids is not None else count), include=[],
+            **scope_args,
         )
         identifiers = [str(identifier) for identifier in (result.get("ids") or [[]])[0]]
         documents = self._store.get_documents_by_ids(identifiers)

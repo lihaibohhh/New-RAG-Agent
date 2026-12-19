@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from knowledge.contracts import (
-    ChunkMetadata, KnowledgeDocument, KnowledgeNotReadyError, StoredChunk, normalize_chunk_ids,
+    ChunkMetadata, DocumentScope, KnowledgeDocument, KnowledgeNotReadyError, StoredChunk, normalize_chunk_ids,
 )
 from knowledge.foundation.lexical import (
     encode_lexical_text, lexical_index_version, lexical_match_expression,
@@ -233,13 +233,27 @@ class SQLiteChunkStoreAdapter:
             self._require_lexical_schema(connection)
             return connection.execute("SELECT 1 FROM chunks LIMIT 1").fetchone() is not None
 
-    def search_lexical(self, query: str, *, top_k: int = 10) -> list[KnowledgeDocument]:
+    def search_lexical(
+        self, query: str, *, top_k: int = 10, chunk_ids: tuple[str, ...] | None = None,
+    ) -> list[KnowledgeDocument]:
+        if chunk_ids is not None and not chunk_ids:
+            return []
         expression = lexical_match_expression(query)
         with self._connect() as connection:
             self._require_ready(connection)
             self._require_lexical_schema(connection)
             if not expression:
                 return []
+            if chunk_ids is not None:
+                # json_each绑定一个参数，避免大范围超出SQLite变量数量限制。
+                rows = connection.execute(
+                    "SELECT c.chunk_id,c.content,c.metadata_json,bm25(chunk_terms) AS score "
+                    "FROM chunk_terms JOIN chunks c ON c.rowid=chunk_terms.rowid "
+                    "WHERE chunk_terms MATCH ? AND c.chunk_id IN (SELECT value FROM json_each(?)) "
+                    "ORDER BY score,c.rowid LIMIT ?",
+                    (expression, json.dumps(chunk_ids), max(1, min(int(top_k), 100))),
+                ).fetchall()
+                return [KnowledgeDocument(content=row[1], metadata=json.loads(row[2]), document_id=row[0]) for row in rows]
             rows = connection.execute(
                 "SELECT c.chunk_id,c.content,c.metadata_json FROM ("
                 "SELECT rowid,bm25(chunk_terms) AS score FROM chunk_terms "
@@ -310,6 +324,28 @@ class SQLiteChunkStoreAdapter:
         if not identifiers:
             return []
         return await asyncio.to_thread(self._get_chunks_by_ids_sync, identifiers)
+
+    def scope_candidates(self, scope: DocumentScope) -> list[StoredChunk]:
+        """只读元数据解析范围；父文档身份取metadata，不依赖旧document_id列语义。"""
+        clauses, params = [], []
+        if scope.document_id:
+            clauses.append("json_extract(metadata_json,'$.document_id') = ?")
+            params.append(scope.document_id)
+        if scope.source_file:
+            field = "replace(json_extract(metadata_json,'$.source_file'),char(92),'/')"
+            if "/" in scope.source_file:
+                clauses.append(f"{field} = ?")
+                params.append(scope.source_file)
+            else:
+                clauses.append(f"({field} = ? OR substr({field},-?) = ?)")
+                params.extend((scope.source_file, len(scope.source_file) + 1, "/" + scope.source_file))
+        with self._connect() as connection:
+            self._require_ready(connection)
+            rows = connection.execute(
+                "SELECT chunk_id,metadata_json FROM chunks WHERE " + " AND ".join(clauses) + " ORDER BY rowid",
+                params,
+            ).fetchall()
+        return [StoredChunk(chunk_id=identifier, content="", metadata=json.loads(metadata)) for identifier, metadata in rows]
 
     def _get_chunks_by_ids_sync(self, identifiers: tuple[str, ...]) -> list[StoredChunk]:
         placeholders = ",".join("?" for _ in identifiers)

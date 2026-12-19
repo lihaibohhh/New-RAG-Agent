@@ -8,6 +8,8 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from knowledge.contracts import (
+    DocumentScope,
+    PageContent,
     EvaluationRetrievalResult,
     IngestionReport,
     KnowledgeNotReadyError,
@@ -24,6 +26,8 @@ from knowledge.contracts import (
 from knowledge.services import IngestionService, RagService
 from knowledge.settings import KnowledgeClientSettings, load_client_settings
 from knowledge.transport import (
+    PageContentRequest,
+    page_content_from_payload,
     DecodedChunkPage,
     EvaluationSearchRequest,
     IngestionRequest,
@@ -157,6 +161,10 @@ class _KnowledgeHttpTransport:
 class HttpRagService(_KnowledgeHttpTransport):
     """直接实现RAG公共契约的Knowledge HTTP客户端。"""
 
+    async def read_page_evidence(self, anchor_chunk_id: str, *, offset: int = 0, max_chars: int = 4000) -> PageContent | None:
+        body = _validated_request(PageContentRequest, anchor_chunk_id=anchor_chunk_id, offset=offset, max_chars=max_chars)
+        return page_content_from_payload(await self._request("POST", "/api/v1/page-content", json=body.model_dump(mode="json")))
+
     async def list_page_evidence(self, anchor_chunk_id: str) -> tuple[PageEvidence,...]:
         body=_validated_request(PageEvidenceRequest,anchor_chunk_id=anchor_chunk_id)
         return page_evidence_from_payload(await self._request("POST","/api/v1/page-evidence",json=body.model_dump(mode="json")))
@@ -199,6 +207,7 @@ class HttpRagService(_KnowledgeHttpTransport):
         filters: dict[str, Any] | None = None,
         use_query_cache: bool = True,
         retrieval_mode: str = "hybrid",
+        scope: DocumentScope | None = None,
     ) -> RetrievalResult:
         request = _validated_request(
             SearchRequest,
@@ -207,6 +216,7 @@ class HttpRagService(_KnowledgeHttpTransport):
             filters=filters,
             use_query_cache=use_query_cache,
             retrieval_mode=retrieval_mode,
+            scope=scope,
         )
         payload = await self._request(
             "POST",
@@ -223,6 +233,7 @@ class HttpRagService(_KnowledgeHttpTransport):
         filters: dict[str, Any] | None = None,
         retrieval_mode: str = "hybrid",
         use_query_cache: bool = False,
+        scope: DocumentScope | None = None,
     ) -> EvaluationRetrievalResult:
         if use_query_cache:
             raise KnowledgeValidationError("评测检索管道不允许使用语义查询缓存")
@@ -232,6 +243,7 @@ class HttpRagService(_KnowledgeHttpTransport):
             top_k=top_k,
             filters=filters,
             retrieval_mode=retrieval_mode,
+            scope=scope,
         )
         payload = await self._request(
             "POST",
