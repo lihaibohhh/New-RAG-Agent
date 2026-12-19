@@ -1,6 +1,6 @@
 # 图片筛选v2：人工标签回归与新PDF验证
 
-后续7张候选的人工核查新增4处噪声标签，见[候选复核记录](figure-candidate-review-2026-12-17.md)。
+后续 7 张候选人工核查新增 4 处噪声标签，冻结输入保存在 `tests/fixtures/figure_candidate_review.json`，由 `tests/test_figure_policy.py` 覆盖。人工标签不代表线上检索故障复现。
 本文关于候选中已知噪声为0的统计仅覆盖原有219项标签，不涵盖后续新增标签。
 
 ## 结论与边界

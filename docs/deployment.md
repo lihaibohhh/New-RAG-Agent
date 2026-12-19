@@ -33,8 +33,8 @@ docker compose ps
 ```
 
 以上命令启动 React 前端、FastAPI、Redis 和单 Worker Knowledge Service。
-`agent-api` 复用 `agent-app` 构建的 `src-agent-app:latest` 镜像，并不启动 Streamlit。
-该镜像名与当前 Compose 配置绑定；修改 Compose 项目名时需同步调整镜像引用。
+`agent-api` 与 `agent-app`、`knowledge-service` 使用 `new-react-agent-app:cuda` 镜像，
+分别启动 API、Streamlit 和知识服务。默认 Compose 请求 GPU，主机须配置可用的 NVIDIA 容器运行环境。
 需要 Streamlit 时另执行 `docker compose up -d agent-app`。Knowledge Service 是 Chroma、
 BM25、Embedding、Reranker 和 Chunk Store 的唯一在线所有者。
 
@@ -280,8 +280,9 @@ MCP_EXPOSE_ADMIN_TOOLS=true
 不等于知识库未命中，也不保证服务端同步线程已停止。当前 RAG 工具不自动重试超时；
 Agent 之后可能再提出其他查询，应与工具适配器的自动重试区分。
 
-默认 `RAG_MAX_PARALLEL=1`，同一批多个 RAG 会分波次串行执行。Compose 强制 CPU，
-默认重排 12 个候选、微批大小 2、推理并发 1；CPU 重排耗时可能远大于召回。
+默认 `RAG_MAX_PARALLEL=1`，同一批多个 RAG 会分波次串行执行。当前 Compose 设置
+`RAG_DEVICE=cuda`、重排微批大小 8、推理并发 1；候选数取决于设备档位与配置覆盖。
+使用 CPU 配置时，重排耗时可能远大于召回；不要把历史 CPU 耗时当作当前 GPU 部署的性能基线。
 邻居读取在检索返回之后，不能把 RAG 工具的 150 秒超时直接归因于邻居补齐。
 
 ```powershell

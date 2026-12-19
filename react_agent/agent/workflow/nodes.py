@@ -17,6 +17,7 @@ from react_agent.agent.context_management.evidence import (
 from react_agent.agent.context_management.turn_memory import (
     materialize_completed_turn_memories,
 )
+from react_agent.agent.context_management.images import merge_image_references
 from react_agent.agent.contracts.dependencies import (
     AgentDependencies,
     ToolCapability,
@@ -78,6 +79,7 @@ async def prepare_turn(
         "last_tool_result": None,
         "turn_tool_runs": [],
         "turn_evidence": [],
+        "turn_image_references": [],
         "turn_evidence_omitted_count": 0,
         "selected_skill": selection.to_state() if selection else None,
     }
@@ -100,9 +102,7 @@ async def prepare_turn(
                 for message in state.messages[start:]
                 if isinstance(message, ToolMessage)
             ],
-            retrieval_tool_names=runtime.context.tool_names_for(
-                ToolCapability.KNOWLEDGE_RETRIEVAL
-            ),
+            retrieval_tool_names=runtime.context.knowledge_tool_names(),
         )
         update.update(
             conversation_evidence=historical,
@@ -113,9 +113,7 @@ async def prepare_turn(
         )
     turn_memories, turn_evidence_omitted = materialize_completed_turn_memories(
         list(state.messages),
-        retrieval_tool_names=runtime.context.tool_names_for(
-            ToolCapability.KNOWLEDGE_RETRIEVAL
-        ),
+        retrieval_tool_names=runtime.context.knowledge_tool_names(),
         web_search_tool_names=runtime.context.tool_names_for(
             ToolCapability.WEB_SEARCH
         ),
@@ -417,6 +415,7 @@ async def postprocess_tools(
     retrieval_tool_names = runtime.context.tool_names_for(
         ToolCapability.KNOWLEDGE_RETRIEVAL
     )
+    knowledge_tool_names = runtime.context.knowledge_tool_names()
     batch = parse_tool_batch(
         list(state.messages),
         timezone=agent_config.timezone,
@@ -469,17 +468,21 @@ async def postprocess_tools(
             )
         ]
     recent_tool_messages = extract_recent_tool_messages(list(state.messages))
+    update["turn_image_references"] = merge_image_references(
+        state.turn_image_references, recent_tool_messages, knowledge_tool_names)
+    update["image_references"] = merge_image_references(
+        state.image_references, recent_tool_messages, knowledge_tool_names)
     evidence, omitted = merge_visible_evidence(
         state.turn_evidence,
         recent_tool_messages,
-        retrieval_tool_names=retrieval_tool_names,
+        retrieval_tool_names=knowledge_tool_names,
     )
     update["turn_evidence"] = evidence
     update["turn_evidence_omitted_count"] = state.turn_evidence_omitted_count + omitted
     historical, historical_omitted = merge_historical_evidence(
         state.conversation_evidence,
         recent_tool_messages,
-        retrieval_tool_names=retrieval_tool_names,
+        retrieval_tool_names=knowledge_tool_names,
     )
     update["conversation_evidence"] = historical
     update["conversation_evidence_omitted_count"] = (

@@ -888,7 +888,8 @@ def test_finalization_context_prefers_full_rag_tool_evidence_over_ledger() -> No
         for message in context.messages
     )
     assert "【关键结论位于正文末尾】" in rendered
-    assert rendered.count('"chunk_id":"report::8"') == 1
+    assert rendered.count('"source":"report.pdf"') == 1
+    assert "chunk_id" not in rendered
     assert "rag-1" not in rendered
     assert "query_internal_knowledge" not in rendered
     assert not any(isinstance(message, ToolMessage) for message in context.messages)
@@ -930,7 +931,9 @@ def test_finalization_context_uses_turn_evidence_when_tool_result_is_unavailable
         for message in context.messages
     )
     assert "账本中的回退证据" in rendered
-    assert '"chunk_id":"report::8"' in rendered
+    assert '"source":"report.pdf"' in rendered
+    assert '"page":8' in rendered
+    assert "chunk_id" not in rendered
 
 
 def test_context_budget_falls_back_to_complete_current_turn() -> None:
@@ -1363,7 +1366,7 @@ def test_budget_projects_large_generic_tool_output_without_mutating_state() -> N
     assert visible["ok"] is True
     assert visible["tool"] == "web_search"
     assert visible["data"]["context_truncated"] is True
-    assert visible["meta"]["original_chars"] == len(content)
+    assert "original_chars" not in visible["meta"]
     assert context.budget_report is not None
     assert context.budget_report.projected_tool_message_count == 1
     assert context.budget_report.tool_content_chars_removed > 0

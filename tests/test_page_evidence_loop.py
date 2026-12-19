@@ -380,7 +380,8 @@ async def test_http_auth_tool_visual_input_and_no_image_in_checkpoint_payload(tm
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["http", "truncated", "schema", "disabled"])
-async def test_vision_failure_returns_no_provider_body_or_raw_image(tmp_path, failure):
+async def test_vision_failure_returns_no_provider_body_or_raw_image(tmp_path, failure, monkeypatch):
+    monkeypatch.delenv("FIGURE_READER_ENABLED", raising=False)
     _, _, _, anchor, pages, tables = setup(tmp_path)
     from types import SimpleNamespace
 
@@ -426,7 +427,7 @@ async def test_vision_failure_returns_no_provider_body_or_raw_image(tmp_path, fa
     assert len(calls) == (0 if failure == "disabled" else 1)
 
 
-def test_evidence_calls_share_rag_budget_and_deduplicate_by_target_question():
+def test_evidence_calls_do_not_use_rag_budget_but_deduplicate_by_target_question():
     base = {
         "name": "read_internal_evidence",
         "id": "a",
@@ -440,11 +441,11 @@ def test_evidence_calls_share_rag_budget_and_deduplicate_by_target_question():
     allowed, blocked = _apply_tool_call_budgets(
         [base, {**base, "id": "b"}],
         messages=[],
-        attempted_rag=0,
+        attempted_rag=AgentContext().rag_call_limit,
         attempted_search=0,
         attempted_total=0,
         config=AgentContext(),
-        retrieval_tool_names=frozenset({base["name"]}),
+        retrieval_tool_names=frozenset(),
         search_tool_names=frozenset(),
     )
     assert len(allowed) == 1 and blocked[0][1] == "DUPLICATE_TOOL_QUERY"
@@ -573,7 +574,7 @@ async def test_agent_graph_can_choose_catalog_then_target_row_with_real_tool_nod
         config=AgentContext(enable_web_search=False),
         model_provider=lambda: model,
         tools=(tool,),
-        tool_capabilities={tool.name: frozenset({ToolCapability.KNOWLEDGE_RETRIEVAL})},
+        tool_capabilities={tool.name: frozenset({ToolCapability.EVIDENCE_READING})},
         chunk_reader=chunks.get_chunks_by_ids,
     )
     graph = build_base_graph().compile(checkpointer=MemorySaver())

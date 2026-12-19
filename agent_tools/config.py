@@ -82,9 +82,10 @@ class SqlToolConfig(BaseModel):
 
 
 class FigureReaderConfig(BaseModel):
-    """按问题看图的独立适配器配置，不复用建库开关。"""
+    """在线图像路由配置；主模型模式不使用独立视觉服务凭据。"""
 
     enabled: bool = False
+    mode: Literal["main_model", "reader"] = "main_model"
     base_url: str = Field(default="https://api.deepseek.com",min_length=1)
     model: str = Field(default="deepseek-flash",min_length=1)
     api_key: str = Field(default="",repr=False)

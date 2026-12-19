@@ -186,7 +186,7 @@ class AgentContext:
         default=6,
         metadata={
             "description": (
-                "单轮对话内被 Agent 接受并执行的知识检索工具调用次数硬上限；"
+                "单轮对话内被 Agent 接受并执行的知识搜索工具调用次数硬上限；证据读取不计入。"
                 "成功与失败均占用配额，本地预检拦截不占用。"
             )
         },
@@ -204,7 +204,7 @@ class AgentContext:
 
     rag_soft_call_limit: int = field(
         default=3,
-        metadata={"description": "知识检索普通额度；仅新查询可进入扩展额度。"},
+        metadata={"description": "知识搜索普通额度，不含证据读取；仅新查询可进入扩展额度。"},
     )
 
     search_soft_call_limit: int = field(

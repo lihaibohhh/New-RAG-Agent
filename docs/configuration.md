@@ -80,7 +80,7 @@ L0 也已经受固定记忆上限约束：默认每轮最多 3 条 RAG 摘录、
 | `MAX_MODEL_ROUNDS` | 当前用户轮内常规模型调用上限 |
 | `MAX_TOOL_BATCHES` | 当前用户轮内工具批次上限 |
 | `MAX_TOOL_RETRIES` | 工具失败后的恢复重试上限 |
-| `RAG_CALL_LIMIT` | 当前用户轮内被接受执行的 RAG 调用上限 |
+| `RAG_CALL_LIMIT` | 当前用户轮内被接受执行的知识搜索调用上限，不含证据读取 |
 | `SEARCH_CALL_LIMIT` | 当前用户轮内联网搜索硬上限 |
 | `TOTAL_TOOL_CALL_LIMIT` | 当前用户轮内全部工具调用硬上限 |
 | `RAG_SOFT_CALL_LIMIT` / `SEARCH_SOFT_CALL_LIMIT` | 普通额度；其后只接受非空且未重复的新查询 |
@@ -95,6 +95,7 @@ L0 也已经受固定记忆上限约束：默认每轮最多 3 条 RAG 摘录、
 - 成功、未命中和执行失败的 RAG 调用都会占用一次配额。
 - 执行前因配额不足而被拒绝的调用不占用配额。
 - 其他工具不占用 `RAG_CALL_LIMIT`，但所有工具都会占用 `TOTAL_TOOL_CALL_LIMIT`。
+- `read_internal_evidence` 的目录、读表和读图均不占用 RAG 普通/硬额度，也不计入连续 RAG 未命中；暂不设独立次数上限，仍保留重复调用拦截及全局工具、模型轮次和工具批次上限。
 - 同一模型批次中的多个 RAG 调用只会放行剩余配额。
 - 同轮完全相同的工具查询会在执行前拒绝，不消耗次数；连续同类错误会触发熔断。
 - 连续无有效内容达到 `CONSECUTIVE_FAILURE_THRESHOLD` 后，Agent 会停止继续检索并收口。
@@ -254,10 +255,11 @@ INGESTION_VISION_THINKING_MODE=disabled
 
 ## Agent按问题读取图表
 
-`read_internal_evidence`通过Knowledge HTTP端口读取已命中页内的图表，支持目录、目标数据行及原图核验。目录和目标行默认可用，原图视觉调用使用独立配置，与`INGESTION_VISION_*`建库摘要开关分开：
+`read_internal_evidence`通过Knowledge HTTP端口读取已命中页内的图表，支持目录、目标数据行及原图核验。目录和目标行默认可用；在线读图与`INGESTION_VISION_*`建库摘要开关分开：
 
 ```text
 FIGURE_READER_ENABLED=false
+FIGURE_READER_MODE=main_model
 FIGURE_READER_BASE_URL=https://api.deepseek.com
 FIGURE_READER_MODEL=deepseek-flash
 FIGURE_READER_API_KEY=
@@ -266,4 +268,8 @@ FIGURE_READER_MAX_TOKENS=1200
 FIGURE_READER_THINKING_MODE=disabled
 ```
 
-启用需显式设置`ENABLED=true`和对应视觉服务密钥；不自动复用其他API密钥。本地兼容视觉服务可更换地址和模型并设置`THINKING_MODE=provider_default`。工具共享RAG/总工具预算，收费请求不自动重试，原图不进入聊天Checkpoint；辅助视觉用量保留在工具`meta.vision`，尚未并入主模型汇总。完整接口、部署前提与验收边界见[图表读取闭环](evidence-reading-loop-2026-12-14.md)。
+设置`FIGURE_READER_ENABLED=true`后，默认`main_model`模式只在工具结果中返回定位引用，再由模型调用边界回取原图，使用主模型及其密钥，无需填写独立`FIGURE_READER_API_KEY`。主模型须支持图像输入和工具调用。会话仅保存引用；历史图需根据目录显式重新选择，不自动展开。图片字节在单次调用中使用，主模型及最终回答阶段均支持；引用和关联文字仍计入文本预算，图片暂不精算Token，也不设固定张数配额，保留Knowledge单图大小限制。模型真实用量正常累计，图文混合调用不用于校准纯文本Token估算。
+
+设置`FIGURE_READER_MODE=reader`可恢复独立视觉读取器，此时需要对应服务密钥，不自动复用其他API密钥。本地兼容服务可更换地址/模型并设置`THINKING_MODE=provider_default`。证据读取不占用RAG搜索额度，暂不设独立次数上限，仍占用总工具预算；独立视觉用量保留在工具`meta.vision`，未并入主模型汇总。主模型模式沿用主模型自身的请求重试设置，不增加独立视觉调用。配置变更需重建Agent应用容器，不需重建知识库。真实验收与边界见[主模型读图](main-model-images-2026-12-18.md)，旧独立模式见[图表读取闭环](evidence-reading-loop-2026-12-14.md)。
+
+在线读图统一在根目录 `.env` 中配置 `FIGURE_READER_ENABLED` 和 `FIGURE_READER_MODE`，无需额外视觉 Compose 文件。启用主模型读图时显式设置为 `true` 和 `main_model`；实际启用状态取决于运行环境，修改后用原基础／开发 Compose 重新创建 Agent 服务。此开关不会改变 Knowledge 服务的 `INGESTION_VISION_*` 建库增强配置。

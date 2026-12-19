@@ -104,6 +104,12 @@ class State(InputState):
     turn_evidence: List[Dict[str, Any]] = field(default_factory=list)
     """本轮模型可见 RAG 片段的有界索引，按 chunk_id 合并。"""
 
+    turn_image_references: List[Dict[str, Any]] = field(default_factory=list)
+    """本轮显式选择的图片引用；不保存图片字节。"""
+
+    image_references: List[Dict[str, Any]] = field(default_factory=list)
+    """历史图片定位目录；新轮次按需选择，不能自动当作可见原图。"""
+
     turn_evidence_omitted_count: int = 0
     """因账本容量或异常元数据而未纳入索引的候选片段数。"""
 

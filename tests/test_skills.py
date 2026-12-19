@@ -29,7 +29,7 @@ def test_builtin_industry_market_skill_is_packaged_and_parsed() -> None:
     skill = load_builtin_skill("industry_market_research")
 
     assert skill.name == "industry-market-research"
-    assert skill.version == "0.2.0"
+    assert skill.version == "0.2.3"
     assert "供需" in skill.instructions
     assert "事实、预测和观点" in skill.instructions
     assert "一手来源" in skill.instructions
@@ -79,7 +79,7 @@ async def test_prepare_turn_records_only_skill_metadata() -> None:
     update = await prepare_turn(state, SimpleNamespace(context=dependencies))
 
     assert update["selected_skill"]["name"] == "industry-market-research"
-    assert update["selected_skill"]["version"] == "0.2.0"
+    assert update["selected_skill"]["version"] == "0.2.3"
     assert "工作流程" not in str(update["selected_skill"])
 
 

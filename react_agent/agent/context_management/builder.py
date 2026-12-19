@@ -26,7 +26,9 @@ from react_agent.agent.context_management.evidence import attach_evidence_index
 from react_agent.agent.context_management.projection import (
     project_historical_turns,
     project_tool_content,
+    project_current_tool_messages,
 )
+from react_agent.agent.context_management.visibility import evidence_view, tool_payload_view
 from react_agent.agent.context_management.segmentation import (
     filter_runtime_sentinels,
     is_real_human_message,
@@ -132,8 +134,11 @@ def _web_evidence_records(
     return records
 
 
-def _generic_tool_evidence(payload: dict[str, Any], raw_content: str) -> dict[str, Any]:
-    projected = project_tool_content(raw_content, _MAX_GENERIC_EVIDENCE_CHARS)
+def _generic_tool_evidence(payload: dict[str, Any]) -> dict[str, Any]:
+    projected = project_tool_content(
+        json.dumps(tool_payload_view(payload, include_locators=False), ensure_ascii=False),
+        _MAX_GENERIC_EVIDENCE_CHARS,
+    )
     try:
         result: Any = json.loads(projected)
     except (TypeError, ValueError):
@@ -188,7 +193,6 @@ def _finalization_evidence_records(
                 {
                     "kind": "tool_error",
                     "tool": payload.get("tool") or getattr(message, "name", None),
-                    "query": _bounded_text(payload.get("query"), 160),
                     "error_code": error.get("code"),
                     "message": _bounded_text(error.get("message"), 200),
                 }
@@ -201,15 +205,24 @@ def _finalization_evidence_records(
         if retrieval is not None:
             # ToolMessage 已在工具执行边界做过正文限制；Finalizer 在移除工具
             # 协议外壳后优先使用其中较完整的可见正文，避免被 240 字符账本替代。
-            for item in retrieval.evidence:
+            data = payload.get("data")
+            raw_results = data.get("results", []) if isinstance(data, dict) else []
+            raw_results = raw_results if isinstance(raw_results, list) else []
+            for index, item in enumerate(retrieval.evidence):
                 if not item.content:
                     continue
                 key = (item.chunk_id, item.source_file, item.source_page)
                 if key in rag_keys:
                     continue
                 rag_keys.add(key)
+                raw = raw_results[index] if index < len(raw_results) else {}
+                limits = {key: value for key, value in raw.items() if key in {
+                    "doc_type", "issues", "vision_generated", "uncertain", "uncertainties",
+                    "quality_state", "row_start", "row_end", "total_rows", "truncated",
+                }} if isinstance(raw, dict) else {}
                 records.append(
                     {
+                        **limits,
                         "kind": "knowledge_retrieval",
                         "query": [retrieval.query] if retrieval.query else [],
                         "source": item.source_file,
@@ -226,7 +239,7 @@ def _finalization_evidence_records(
         if str(payload.get("tool") or getattr(message, "name", "")) == "search":
             records.extend(_web_evidence_records(payload, seen_urls=seen_urls))
             continue
-        records.append(_generic_tool_evidence(payload, raw_content))
+        records.append(_generic_tool_evidence(payload))
 
     # turn_evidence 是可持久化的紧凑账本。仅当当前 ToolMessage 没有相同
     # RAG 片段时才用其补缺，不让 240 字符摘录覆盖本轮较完整正文。
@@ -244,7 +257,9 @@ def _finalization_evidence_records(
     if len(records) > _MAX_FINALIZATION_EVIDENCE_RECORDS:
         omitted += len(records) - _MAX_FINALIZATION_EVIDENCE_RECORDS
         records = records[:_MAX_FINALIZATION_EVIDENCE_RECORDS]
-    return records, omitted
+    return [evidence_view(record, include_locators=False)
+            if record.get("kind") == "knowledge_retrieval" else record
+            for record in records], omitted
 
 
 def _render_finalization_evidence(
@@ -311,6 +326,10 @@ def build_model_context(
         len(source_segments.completed) - len(projected_history)
     )
     filtered = [*projected_history, *source_segments.current]
+    # 字段投影先于预算计算，即使短结果也不暴露内部诊断。
+    filtered, _, _ = project_current_tool_messages(
+        filtered, max_chars=max((len(str(getattr(m, "content", ""))) for m in filtered), default=0),
+    )
     counter = MessageTokenCounter(
         multiplier=budget.token_estimate_multiplier if budget else 1.0
     )
@@ -412,7 +431,8 @@ def build_finalization_context(
         raise ValueError("finalizer 上下文缺少当前用户问题")
 
     history = project_historical_turns(
-        list(segments.completed), state.conversation_turn_memories
+        list(segments.completed), state.conversation_turn_memories,
+        include_locators=False,
     )
     historical_fallback_records = _historical_fallback_records(state)
     counter = MessageTokenCounter(
@@ -475,6 +495,7 @@ def build_finalization_context(
             ),
             historical_source_messages=list(segments.completed),
             turn_memories=state.conversation_turn_memories,
+            include_locators=False,
         )
     except ContextBudgetExceeded as exc:
         exc.completed_model_messages = tuple(latest_turn_ai_messages(source_messages))

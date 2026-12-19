@@ -8,7 +8,7 @@ from types import MappingProxyType
 from typing import Callable, Mapping
 from collections.abc import Awaitable, Sequence
 
-from knowledge.contracts import StoredChunk, TableEvidence
+from knowledge.contracts import FigureEvidence, StoredChunk, TableEvidence
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.tools import BaseTool
@@ -25,6 +25,7 @@ class ToolCapability(str, Enum):
     """Agent 用于制定策略的稳定工具能力，而非具体适配器名称。"""
 
     KNOWLEDGE_RETRIEVAL = "knowledge_retrieval"
+    EVIDENCE_READING = "evidence_reading"
     WEB_SEARCH = "web_search"
 
 
@@ -47,6 +48,7 @@ class AgentDependencies:
     reserved_completion_tokens: int = 8192
     chunk_reader: Callable[[list[str]], Awaitable[Sequence[StoredChunk]]] | None = None
     table_reader: Callable[..., Awaitable[Sequence[TableEvidence]]] | None = None
+    figure_reader: Callable[[str, str], Awaitable[FigureEvidence | None]] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.config, AgentContext):
@@ -103,6 +105,12 @@ class AgentDependencies:
             tool_name
             for tool_name, capabilities in self.tool_capabilities.items()
             if capability in capabilities
+        )
+
+    def knowledge_tool_names(self) -> frozenset[str]:
+        """知识搜索与证据读取共享来源记录和上下文处理，不共享搜索次数。"""
+        return self.tool_names_for(ToolCapability.KNOWLEDGE_RETRIEVAL) | self.tool_names_for(
+            ToolCapability.EVIDENCE_READING
         )
 
 __all__ = [

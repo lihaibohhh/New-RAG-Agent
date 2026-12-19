@@ -24,14 +24,17 @@
 | 可信研究工作流 | 内置行业/市场研究 Skill，约束来源、时效、统计口径、预测版本和最终质检 |
 | 私有行业报告检索 | BM25 + 向量双路召回、RRF 融合、Cross-Encoder 精排 |
 | 来源追溯 | 尽量保留 `source_file`、`source_page`、`source_pages` 和 `chunk_id` |
+| 图表证据回查 | 从检索命中查看同页图表目录、分页读取表格；可选将原图送入主模型核验 |
 | 相邻正文补齐 | 在 Agent 模型输入中临时补充邻居，并对同轮多次检索的 Chunk 去重 |
 | 公开信息补充 | 通过 Web 搜索补充政策、标准、行业协会和其他时效性信息 |
 | 多格式交付 | 生成 Markdown、Word、Excel 等研究产物 |
 | 上下文管理 | 从原始 State 派生有界轮次记忆，再按预算执行 L0–L3 投影；L0 也不等于完整原文 |
 | 会话持久化 | 支持 PostgreSQL、SQLite 和 Memory Checkpointer |
-| 服务接入 | 提供 Streamlit UI、FastAPI REST/SSE 和 MCP stdio |
+| 服务接入 | 提供 React 演示前端、Streamlit UI、FastAPI REST/SSE 和 MCP stdio |
 | 安全与观测 | API Key、限流、每日 Token 预算、Prometheus 指标和成本统计 |
 | 测试与评测 | FakeAgent/fakeredis 离线回归；真实检索、回答生成与 RAGAS 另行运行 |
+
+`read_internal_evidence` 不占用 RAG 搜索次数，暂不设独立次数上限；仍保留重复调用拦截及全局工具次数、模型轮次和工具批次上限。
 
 ## 典型场景
 
@@ -67,6 +70,8 @@ flowchart LR
     A --> RAG[RAG Tool]
     A --> WEB[Web Search]
     A --> OUT[Word / Excel / Markdown]
+    A --> EV[同页证据 / 表格续读 / 按需读图]
+    EV --> KS
     A --> CTX[Model Input Context]
     CTX -->|Read Neighbor IDs| KS
 
@@ -75,6 +80,9 @@ flowchart LR
     KS --> RET[BM25 + Vector + RRF + Reranker]
     RET --> CH[(Chroma: IDs + Vectors)]
     RET --> CS[(SQLite: Body + FTS5)]
+    KS --> ING[Local / Docling Ingestion]
+    ING --> CH
+    ING --> CS
     KS --> RC[(Redis Cache)]
 
     A --> CP[(Checkpoint Store)]
@@ -95,6 +103,14 @@ flowchart LR
 `finalize_model` 是预算耗尽等收口场景的独立节点，不是每次回答都会经过的额外模型调用。
 MCP 直接提供 Knowledge Service 的查询能力，不经过 Agent 的研究循环或临时邻居补齐。
 
+Knowledge Service 独占在线本地知识库资源；Agent 和 MCP 通过 HTTP 访问。
+SQLite 保存正文、完整元数据和 FTS5 关键词索引，Chroma 保存 ID、向量和必要过滤字段。
+RAG 与建库模块互不依赖，由 Knowledge 组合根连接共享资源与索引变更通知。
+
+默认 Agent 工具包含 RAG、证据回取、Word、Excel 和 Markdown；Web 搜索按配置开启。
+`agent_tools/sql.py` 是实验性适配器，未接入默认工具集。当前采用单 Agent 多工具编排，
+内置行业研究 Skill 在当前用户轮中选择，不跨轮隐式继承。
+
 架构边界、依赖方向和运行时策略见
 [架构说明](docs/architecture.md) 与
 [设计取舍](docs/design-decisions.md)。
@@ -103,7 +119,8 @@ MCP 直接提供 Knowledge Service 的查询能力，不经过 Agent 的研究�
 
 ### 1. 安装
 
-推荐 Python 3.10+，项目开发统一使用 Conda 环境 `new_agent`：
+推荐 Python 3.10+；当前默认 Compose 使用 CUDA 镜像及 GPU，容器主机需具备相应运行环境。
+项目开发统一使用 Conda 环境 `new_agent`：
 
 ```powershell
 git clone https://github.com/lihaibohhh/ReAct-RAG-Agent.git
@@ -182,77 +199,36 @@ conda run -n new_agent python -m uvicorn api.main:app --host 0.0.0.0 --port 8000
 conda run -n new_agent python mcp_rag_server.py
 ```
 
-## 检索结果、邻居与历史记忆
+## 证据与上下文
 
-Agent 的 RAG 工具目前请求 Top-3。构造模型输入时，同一用户轮次共享最多 6 个相邻正文、
-2 张完整短表及 16000 字符的补充额度，并按 `chunk_id` 去重。正文只扩展一跳、页距不超过 1；
-version 3 关系保留原始标题的章节边界，仅允许跨过可靠的文字页眉页脚，不跨图表、目录或隔离块。
-读取时检查文档、章节、来源、质量和反向引用；预算紧张时先保留原始命中，再尝试邻居，展示仍按原阅读顺序。
-`ENABLE_NEIGHBOR_CONTEXT=false` 可关闭自动补充以对比效果，同轮原始命中去重继续生效。
-结构识别错误仍可能影响邻接；直接命中图片或表格不会自动扩展周边正文或整个父表。
-修正范围、四份 PDF 的缓存解析回放及使用边界见[邻接修正与验证](docs/neighbor-context-validation-2026-12-16.md)。
+Agent 默认请求 Top-3 检索结果；服务端正文默认截取前 800 字符，按 ID 可回读完整 Chunk。
+表格和图片可从命中证据继续定位，读取表格时保留行范围、完整性与续读位置。
 
-| 层次 | 保存或发送的内容 |
-|---|---|
-| Knowledge Service 查询 | 原始 Top-K，正文默认截取前 800 字符、超出追加省略标记；按 ID 接口可读完整 Chunk |
-| Redis 查询缓存 | 只缓存原始 Top-K 中自身重排分数达到 `CACHE_MIN_SCORE` 的 Chunk；命中可少于 K |
-| Checkpoint 工具消息 | 各次原始 Top-K，经工具入 State 的字符限幅；不保存临时邻居正文 |
-| 当次模型输入 | 临时邻居、同轮去重结果和预算投影；不回写原始 ToolMessage |
-| 历史轮次记忆 | 原始回答与有界的原始命中摘录；目前每轮最多 3 条 RAG 摘录，每条最多 600 字符 |
+- **当前轮补充**：按可靠关系临时读取一跳相邻正文及完整短表，同轮按 Chunk ID 去重。
+  每用户轮次最多补充 6 个正文邻居、2 张短表，总补充额度 16000 字符；短表每张含来源不超过 1200 字符。
+- **历史记忆**：完整工具消息保存在 Checkpoint；新一轮模型接收有界历史记忆及 L0–L3 预算投影。
+  L0 也不等于全部原文，历史引用不代表本轮重新读取或核验。
+- **按需读图**：开启 `FIGURE_READER_ENABLED=true`、`FIGURE_READER_MODE=main_model` 后，
+  选定原图可临时送入支持图像与工具调用的主模型。会话只保存引用，历史图片需显式重新选择。
+- **缓存与持久化**：Redis 缓存原始查询结果；临时邻居和图片字节不回写原始工具消息。
 
-不同查询的 Redis 项可以跨多轮检索共存，受 TTL 和容量策略限制，不会只保留最后一次查询。
-`source_pages` 表示多页来源，`page` / `source_page` 保留兼容；旧记录缺少多页信息时不会自动修复。
-L0 历史也有固定证据上限，不等于全部原文；当前没有按本轮问题自动筛选历史主题，跨用户轮次
-的证据正文也没有统一去重。历史回答中的引用不代表本轮重新读取或核验了原文。
+完整规则及限制见[架构说明](docs/architecture.md)；
+读图配置见[配置指南](docs/configuration.md)。
 
-新版邻接字段由建库写入；旧版关系不会在查询时猜测升级，重新执行增量建库通常不会处理内容哈希未变的 PDF。
-已有完整结构化文档可用于重算关系；仅关系元数据变化不需要重算向量。正式库尚未自动回填，重建时会生成新关系。
-新的PDF建库代码通过结构化文档保留文本、单元格和图像资产，再统一生成限长检索单元；
-证据目录由`INGESTION_EVIDENCE_STORE_PATH`配置，默认`./data/knowledge/evidence`。
-新单元依据原始Block关系恢复正文邻接，并支持正文命中后临时补充同页直接相邻的表格。
-图表检索单元携带有界的原文题注、同页章节/公司及文档主题；版面推导保留引用并标为待核验，长表优先为原始数据行保留预算。唯一标题命中后，RAG 精排结果可沿双向引用自动回取同文档同页的图表行组或图像单元；共享章节、歧义和失效引用不强行扩展，来源与查询过滤继续生效。
-统一处理层在分块前标记并抑制明确的作者/联系栏、声明和评级说明、报告类型标签及跨页重复边缘文字，保留原文及过滤依据。普通小标题可合入同页正文；图表关联与单位受保护。纯噪声文档返回 `noise_only` 跳过原因，解析隔离不能被该规则掩盖；范围与实测见[轻量去噪验证](docs/ingestion-noise-validation-2026-12-16.md)。
-正文相邻表格的自动补充仅接纳完整短表：每张含来源≤1200字符，每用户轮次最多2张；仅题注关联不确定不阻断结构可靠的表格，长表跳过整表自动补充，原始证据、行组检索和唯一标题回取保留。
-模型可通过`query_internal_knowledge`的`table_chunk_id/table_block_id/row_start`继续读表；部分行不足以支持全表结论。
-完整建库须配套新的索引、Chunk库和哈希清单。
-正文和完整元数据唯一保存在SQLite，FTS5关键词索引随正文同事务更新；Chroma只保存ID、向量和必要的过滤字段。
-关键词召回先选Top-K再关联正文，向量召回按命中ID批量回填SQLite正文，两路结果继续RRF融合和精排。
-建库首次写入前标为`building`；全部批次的Chroma、SQLite和文件清单成功保存后才标为`ready`。
-异常或非严格模式下的文件失败会留下`incomplete`；进程被终止可能留下`building`。重新执行同目录建库可重试未完成文件。
-检索、Chunk查询和表格回取对未就绪库返回503；读取不执行索引构建或等待建库写锁。
-源PDF保留在`KNOWLEDGE_SERVICE_INGESTION_ROOT`内，证据JSON只保存相对路径、SHA256和大小；回查时校验源文件。
-证据目录保存完整结构化解析、原生JSON和质量审计。新解析默认使用 `INGESTION_IMAGE_STORAGE=deferred`，
-图表及上下文视图只保存绑定源PDF指纹的页码/坐标，读图时在独立子进程中按需裁剪，图片不落盘。
-`eager` 保留预生成图片模式，已有图片资产继续兼容读取；此配置不会转换或清理旧资产。
-图片回取保留命中页与质量隔离约束，并在缓存命中前校验源PDF版本。源PDF必须保留且不可同名覆盖。
-Compose 使用独立、无持久化的 `redis-images`（128 MiB / LFU），避免影响限流与预算Redis。
-本地 `IMAGE_CACHE_REDIS_URL` 留空时关闭图片缓存；缓存故障回退到有界渲染队列。
-默认最多2个渲染子进程、16个待处理不同图片，合并同图并发；144 DPI、最长边2400、最多600万像素。
-冷请求承担渲染延迟；关闭/超时会终止渲染子进程。备份或迁移时需同时保留源语料。
-真实响应重放、存储对照与并发回归边界见[按需图片验证记录](docs/deferred-images-validation-2026-12-16.md)。
-8图真实视觉增强、重复问图及已知限制见[真实模型验收](docs/deferred-images-real-acceptance-2026-12-16.md)。
-原PDF实际转换、独立Redis并发、裁剪边界及Schema修复的后续结果见[完整链路验收](docs/deferred-images-final-acceptance-2026-12-16.md)。
-接线、配置与当前质量边界见[建库模块](knowledge/ingestion/README.md)。
-简化初版的[最终验收](docs/ingestion-final-acceptance-2026-12-07.md)覆盖11份报告的18个原页、102次真实模型调用：26题由旧21/26到新25/26；仍有续表漏召回，正式库未重建。
-旧PDF直接分块接口已经移除，Local/Docling只通过`parse_document`交付原始文档，由统一处理层生成检索单元。`ParseResult/ParsedChunk`继续作为桥接及非PDF契约。
-正式PDF建库包含Local质量接管和分级准入：文档级故障整篇拒绝，局部缺陷隔离相关块，关系未确认带提示入库且不自动补表；Docling整体失败不回填早停Local。
+## 建库与存储
 
-Docling 转换、跨行匹配、列校正、图片父子候选处理及修复审计统一由 `knowledge/ingestion/` 管理。默认 Compose 的 `docling:5001` 使用 `knowledge.server:create_docling_app` 作为薄 HTTP 入口，启动建库模块的串行转换子进程；不再维护独立修复项目或第二个服务端口。固定版本校验和完整修复默认执行，`scripts/docling_validation/` 只调用同一实现做对照验证，不能替代正式建库。图片拆分成功时保留独立子图；关联失败时从原PDF重做该页段一次，撤回自定义拆图并保留Docling原生图块，表格修复及质量门槛继续生效，恢复原因进入审计与解析诊断。顶层 `repair_audit` 使用 `version=1`，原生响应和修复依据完整保留；修复表格以 `table_alignment_repaired` 标为待核验。超限跨行组按原始跨度生成行视图，完整父表保留原始单元格。当前结构见[建库模块说明](knowledge/ingestion/README.md)，历史样本结果见 [Docling 修复集成验证](docs/docling-repairs-integration-2026-12-13.md)。
-Local与Docling共用目录规则：确认目录保留原始证据、默认不生成检索单元；纯目录输入主动跳过并记录哈希，避免反复解析。混合目录页的说明文字初期也不入事实索引，规则与限制见上述建库模块说明。
-新PDF解析在视觉摘要前补充同页图题、图例单位及来源关联，保留关联依据和独立阅读视图；版面推导标为待核验。该步骤独立于API开关，见[图文关联验证](docs/figure-context-validation-2026-12-14.md)。
-图片在关联和索引前保守过滤明显噪声；关联后优先使用图题、OCR和原文，仅在视觉开关开启时，
-对有主题线索但文字不足的图片按优先级补充解释，每篇默认最多6图（失败占名额，Schema修复可能追加调用）。
-不明图片保留证据，筛选依据进入审计；未增加独立视觉补跑或自动重建入口，见[筛选规则与验证](docs/figure-selection-validation-2026-12-16.md)。
-当前v2补充原生图片指纹去重、保守矢量装饰过滤，以及图内图题恢复、来源关系纠正和错挂Logo的图题释放；
-无数字或少字不会单独触发删除，统计数据图优先分配视觉名额，见[人工回归与新PDF验证](docs/figure-rules-v2-validation.md)。
-V002的定向对照见[真实检索验收](docs/v002-real-retrieval-validation-2026-12-17.md)。目前已将图片检索输入精简接入建库向量与在线精排，
-正文、OCR数值及溯源保持原样；无独立图题时保留原上下文。12图24问回归未见逐图命中次数下降，
-版本管理暂未调整，旧向量不自动刷新，见[接入与多图回归](docs/image-retrieval-text-integration-2026-12-17.md)。
-付费准入进一步排除零散概念词和原文已足够的图片；3份完整PDF、23页的隔离建库写入215个块，未持久化PNG。
-其中1份有2个表格块被既有质量门槛隔离；本轮视觉开关开启但无候选调用，详见[完整PDF验收](docs/visual-admission-fullpdf-validation-2026-12-17.md)。
-早期[真实效果评估](docs/ingestion-evaluation-2026-12-07.md)保留了当时的收益及退步；当前初版结论以随后完成的最终验收为准，历史分数不覆盖改写。
-完整规则、ID 查询与重建边界见[架构说明](docs/architecture.md)，
-缓存和上下文取舍见[设计取舍](docs/design-decisions.md)。
+PDF 经 Local／Docling 路由解析为结构化文本、表格和图片证据，再统一执行质量检查、
+去噪、图文关联和限长分块；其他支持格式包括 DOCX、TXT、Markdown、CSV 和 Excel。
+
+- 原始结构化证据独立保存，检索正文保留来源与质量提示；不确定表格不能按已确认数据使用。
+- SQLite 正文与 FTS5 同事务更新；Chroma 与 SQLite 之间不是跨库原子事务。
+  建库使用 `building / incomplete / ready` 状态，未就绪库的在线读取返回 503。
+- 增量建库按内容哈希跳过未变化文件。解析、分词或检索表示升级不会自动刷新已有索引。
+- 图片默认按源 PDF 的位置按需裁剪，不持久化 PNG；源 PDF 必须保留，回取时校验文件指纹。
+  建库视觉摘要与在线按问题读图分别配置。
+
+建库入口、Docling 修复、证据保留和质量门槛见[建库模块](knowledge/ingestion/README.md)；
+部署、备份及重建注意事项见[部署指南](docs/deployment.md)。
 
 ## API 示例
 
@@ -317,11 +293,12 @@ curl http://localhost:8000/api/v1/metrics
 
 ```powershell
 conda run -n new_agent python -m pytest tests/api -q
+conda run -n new_agent python -m pytest tests/architecture -q
 conda run -n new_agent python -m pytest tests/test_skills.py -q
 ```
 
 邻居、跨 RAG 去重、多页引用与缓存边界的专项回归，以及真实对话的 LangSmith 验收步骤，
-见[评测指南](docs/evaluation.md)。离线测试通过不代表已完成真实模型质量或延迟验收。
+见[评测指南](docs/evaluation.md)及[测试目录说明](tests/README.md)。离线测试通过不代表已完成真实模型质量或延迟验收。
 
 RAG 数据集生成、确定性检索评测和 RAGAS 流程见
 [评测指南](docs/evaluation.md)。真实评测可能访问模型并产生费用。
@@ -329,7 +306,7 @@ RAG 数据集生成、确定性检索评测和 RAGAS 流程见
 ## 目录概览
 
 ```text
-src/
+./
 ├── api/                    # FastAPI、鉴权、限流、指标和版本化路由
 ├── frontend/               # React + TypeScript + Vite 演示前端与 Nginx 容器
 ├── knowledge/
@@ -357,6 +334,7 @@ src/
 
 | 文档 | 内容 |
 |---|---|
+| [文档索引](docs/README.md) | 长期指南、保留的验收记录与阅读顺序 |
 | [架构说明](docs/architecture.md) | Agent、Knowledge、RAG、会话与服务边界 |
 | [配置指南](docs/configuration.md) | 模型、Token、工具预算、持久化和 Knowledge 配置 |
 | [部署指南](docs/deployment.md) | Docker、健康检查、Docling、MCP 和本地运行 |
@@ -365,17 +343,14 @@ src/
 
 ## 当前边界
 
-- 私有知识库目前覆盖半导体、能源金属、电力、教育、房地产开发、汽车零部件、互联网电商和医疗服务八个行业目录。
-- 图表主导型行业报告仍需要进一步增强多模态抽取能力。
-- 本地结构化PDF入口仍可能漏抽表格单元格、缺少表头标记；可选图片视觉摘要默认关闭，保留原图、OCR、模型标记和失败回退，见[图片视觉增强说明](docs/figure-vision-validation-2026-12-14.md)。
-- 修复实现已收进建库模块并接入默认 Docling 部署；8份研报固定扩样、表格列校正及图文关联的历史验收见[PDF解析稳定化记录](docs/pdf-parser-stability-2026-12-14.md)。复杂跨度仍会降级为待核验，更新代码不会自动重建正式知识库。
-- Agent新增同页图表目录、目标表格行读取及可选按问题看图工具，保留来源与失败降级；配置、35次真实调用及阶段验收边界见[图表读取闭环](docs/evidence-reading-loop-2026-12-14.md)。
-- CPU 重排可能占据主要检索耗时；工具默认等待 150 秒，超时不等于服务端计算已经停止。
-- 历史证据按出现顺序取有限条目，目录可能挤占正文；不能依赖历史回答替代原文核验。
-- 空正文异常输入的去重容错、预算裁剪后的去重关联字段保留仍待补齐，正常链路已有空正文过滤。
-- 自动生成的评测问题和无答案样本必须经过人工审核。
-- 本地默认配置面向开发与演示；公网部署需要额外配置 HTTPS、密钥轮换和网络隔离。
-- 任何研究报告都需要对关键数字、时间、来源和结论进行人工复核。
+- 私有研究范围取决于实际入库语料，不保证任意行业或最新公开信息已覆盖。
+- 复杂表头、跨行／跨页表格、图片与原文关联仍可能出错；结构隔离和质量提示不能代替人工核验。
+- 自动补表仅接纳完整短表；长表需要显式续读，部分行不能支持全表结论。
+- 历史证据按有界条目保留，尚未按当前问题统一重排或跨历史轮次去重。
+- 图片暂不参与精细 Token 估算；主模型读图能力取决于所选 Provider 的图像与工具协议支持。
+- 真实效果与延迟受语料、模型、设备和缓存影响；离线测试与固定样本验收不能代表全库质量。
+- React 前端面向开发演示，最近会话索引保存在浏览器；API Key 方案不等同于完整用户认证体系。
+- 对外部署需配置 HTTPS、密钥和网络隔离；重要结论、关键数字和引用仍需人工复核。
 
 ## License
 

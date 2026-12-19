@@ -445,6 +445,7 @@ async def execute_dynamic_tools(
     retrieval_tool_names = dependencies.tool_names_for(
         ToolCapability.KNOWLEDGE_RETRIEVAL
     )
+    knowledge_tool_names = dependencies.knowledge_tool_names()
     search_tool_names = dependencies.tool_names_for(ToolCapability.WEB_SEARCH)
     try:
         last_message = state.messages[-1] if state.messages else None
@@ -496,7 +497,7 @@ async def execute_dynamic_tools(
                 config,
                 active_tools=active_tools,
                 calls=allowed_calls,
-                retrieval_tool_names=retrieval_tool_names,
+                retrieval_tool_names=knowledge_tool_names,
                 search_tool_names=search_tool_names,
                 rag_max_parallel=agent_config.rag_max_parallel,
                 search_max_parallel=agent_config.search_max_parallel,
@@ -520,7 +521,7 @@ async def execute_dynamic_tools(
                 config,
                 active_tools=active_tools,
                 calls=allowed_calls,
-                retrieval_tool_names=retrieval_tool_names,
+                retrieval_tool_names=knowledge_tool_names,
                 search_tool_names=search_tool_names,
                 rag_max_parallel=agent_config.rag_max_parallel,
                 search_max_parallel=agent_config.search_max_parallel,

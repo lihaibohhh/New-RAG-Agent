@@ -533,7 +533,9 @@ async def test_finalizer_receives_evidence_without_tool_protocol_history() -> No
         if isinstance(item, HumanMessage) and "【本轮工具证据" in item.content
     )
     assert '"kind":"knowledge_retrieval"' in finalizer_input.content
-    assert '"chunk_id":"a"' in finalizer_input.content
+    assert '"source":"a.pdf"' in finalizer_input.content
+    assert '"page":1' in finalizer_input.content
+    assert "chunk_id" not in finalizer_input.content
     assert "事实 A" in finalizer_input.content
     assert "本轮工具证据" not in message.content
 
@@ -637,7 +639,12 @@ async def test_graph_merges_two_rag_batches_before_finalization() -> None:
         for line in evidence_input.splitlines()
         if line.startswith('{"kind":')
     ]
-    assert [record["chunk_id"] for record in records] == ["chunk-1", "chunk-2"]
+    assert [record["source"] for record in records] == ["report-1.pdf", "report-2.pdf"]
+    assert [record["page"] for record in records] == [1, 2]
+    assert [record["excerpt"] for record in records] == [
+        "第 1 份报告的证据", "第 2 份报告的证据",
+    ]
+    assert all("chunk_id" not in record for record in records)
     assert [record["source"] for record in records] == ["report-1.pdf", "report-2.pdf"]
     assert [record["page"] for record in records] == [1, 2]
     assert [record["excerpt"] for record in records] == [

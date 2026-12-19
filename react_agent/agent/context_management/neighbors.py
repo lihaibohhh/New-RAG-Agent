@@ -11,7 +11,7 @@ from langchain_core.messages import ToolMessage
 from agent_tools.contracts.results import decode_tool_result
 from agent_tools.contracts.table_evidence import table_evidence_item
 from knowledge.contracts import StoredChunk
-from react_agent.agent.contracts.dependencies import AgentDependencies, ToolCapability
+from react_agent.agent.contracts.dependencies import AgentDependencies
 from react_agent.agent.contracts.state import State
 from react_agent.agent.context_management.segmentation import segment_current_turn
 from react_agent.agent.tool_flow import decode_retrieval_outcome
@@ -65,7 +65,7 @@ async def expand_neighbor_context(
     reader = dependencies.chunk_reader if enabled else None
     messages = list(state.messages)
     start = len(segment_current_turn(messages).completed)
-    names = dependencies.tool_names_for(ToolCapability.KNOWLEDGE_RETRIEVAL)
+    names = dependencies.knowledge_tool_names()
     anchor_ids: set[str] = set()
     for message in messages[start:]:
         if isinstance(message, ToolMessage) and message.name in names:

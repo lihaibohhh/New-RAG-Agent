@@ -19,6 +19,8 @@ from react_agent.agent.context_management.budgeting import (
     token_estimate_calibration,
 )
 from react_agent.agent.context_management.neighbors import expand_neighbor_context
+from react_agent.agent.context_management.images import with_image_reference_index
+from react_agent.agent.image_input import load_image_messages
 from react_agent.agent.contracts.dependencies import AgentDependencies
 from react_agent.agent.contracts.state import State
 from react_agent.agent.prompts import (
@@ -119,6 +121,12 @@ async def invoke_chat_model(
         token_estimate_multiplier=calibration.multiplier,
     )
     context_state = await expand_neighbor_context(state, dependencies)
+    image_messages, image_metrics = await load_image_messages(
+        state.turn_image_references, dependencies.figure_reader)
+    context_state = with_image_reference_index(
+        context_state, image_messages,
+        tools_enabled=tools_enabled and context_kind != "finalizer",
+    )
     if context_kind == "finalizer":
         model_context = build_finalization_context(
             context_state,
@@ -138,6 +146,10 @@ async def invoke_chat_model(
         )
     base_model = dependencies.resolve_model()
     model = base_model.bind_tools(active_tools) if tools_enabled else base_model
+    # 关联文字已进入正常文本预算；仅图像内容块在预算完成后附加。
+    model_messages = model_context.as_list() + [message.model_copy(update={
+        "content": [b for b in message.content if b.get("type") == "image_url"]})
+        for message in image_messages if isinstance(message.content, list)]
     roles = [
         getattr(message, "role", type(message).__name__)
         for message in model_context.messages
@@ -158,21 +170,22 @@ async def invoke_chat_model(
 
     try:
         response: AIMessage = await model.ainvoke(
-            model_context.as_list(),
+            model_messages,
             config=call_config,
         )
     except Exception as exc:
         response_body = getattr(getattr(exc, "response", None), "text", None)
         logger.error("模型调用异常类型=%s", type(exc).__name__)
-        logger.error("模型调用异常信息=%s", str(exc))
-        logger.error("模型响应正文=%s", response_body)
+        if not image_messages:
+            logger.error("模型调用异常信息=%s", str(exc))
+            logger.error("模型响应正文=%s", response_body)
         raise
 
     usage = extract_model_usage(response)
     report = model_context.budget_report
     updated_calibration = calibration
     estimate_error_ratio: float | None = None
-    if report is not None and usage["prompt_tokens"] > 0:
+    if report is not None and usage["prompt_tokens"] > 0 and not image_messages:
         updated_calibration = observe_token_estimate(
             dependencies.model_ref,
             estimated_tokens=report.estimated_input_tokens,
@@ -211,6 +224,7 @@ async def invoke_chat_model(
     )
     usage_update = model_usage_update(state, dependencies, response)
     usage_update["last_context_diagnostics"] = {
+        **image_metrics,
         "context_kind": context_kind,
         "estimated_input_tokens": report.estimated_input_tokens if report else None,
         "actual_prompt_tokens": usage["prompt_tokens"],

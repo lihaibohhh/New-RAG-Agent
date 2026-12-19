@@ -95,8 +95,9 @@ def _compose_agent_dependencies(
         max_retries=settings.tools.rag.max_retries,
         timeout=settings.tools.rag.client_timeout,
     )
-    evidence_tool=create_evidence_tool(retrieval_service=rag_service,
-        vision_reader=FigureQuestionReader(settings.tools.figure_reader))
+    evidence_tool = create_evidence_tool(retrieval_service=rag_service,
+        vision_reader=FigureQuestionReader(settings.tools.figure_reader),
+        direct_images=settings.tools.figure_reader.mode == "main_model")
     output_dir = settings.storage.OUTPUT_DIR
     excel_tool = create_excel_tool(
         output_dir=output_dir,
@@ -114,7 +115,7 @@ def _compose_agent_dependencies(
     )
     capabilities = {
         rag_tool.name: frozenset({ToolCapability.KNOWLEDGE_RETRIEVAL}),
-        evidence_tool.name: frozenset({ToolCapability.KNOWLEDGE_RETRIEVAL}),
+        evidence_tool.name: frozenset({ToolCapability.EVIDENCE_READING}),
     }
     if agent_context.enable_web_search:
         search_tool = create_search_tool(
@@ -138,6 +139,9 @@ def _compose_agent_dependencies(
         reserved_completion_tokens=settings.llm.llm_max_tokens,
         chunk_reader=getattr(rag_service, "get_chunks_by_ids", None),
         table_reader=getattr(rag_service, "read_table_evidence", None),
+        figure_reader=(getattr(rag_service, "read_figure_evidence", None)
+                       if settings.tools.figure_reader.enabled
+                       and settings.tools.figure_reader.mode == "main_model" else None),
     )
 
 

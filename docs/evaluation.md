@@ -3,22 +3,34 @@
 项目区分离线回归、真实知识库的检索指标评测、检索后回答生成/RAGAS，以及完整 Agent
 多轮对话验收。这些测试覆盖的链路不同，不能互相替代。
 
-简化初版最新结果见[最终验收](ingestion-final-acceptance-2026-12-07.md)：11份报告、14份页包、18页，新增5份报告；主轮26题旧21/26、新索引及短表扩展均25/26，另有预先冻结的重复验证，共102次真实模型调用。常规题单列为旧21/25→新24/25，多级表头压力题0/1→1/1。371项离线回归通过。此次支持按简化范围收尾，不保证完整金融语义，正式库未重建；下文首轮分数属于历史记录。
+当前运行与测试入口以本指南、[测试目录说明](../tests/README.md)及
+[建库模块](../knowledge/ingestion/README.md)为准。过渡期实验脚本已不在仓库中，
+其历史结果不能作为当前代码的测试成绩。
 
-2026-12-07已完成一次新旧建库隔离对照，详见[真实效果评估](ingestion-evaluation-2026-12-07.md)。
-9份页包13页、真实向量/BM25/精排及60次真实模型调用：索引限长与目录隔离改善，但评级题5/8→5/8，其他报告数值题9/11→6/11。
-该轮暴露整篇拒绝损失、错页召回、单位关联与高成本补表问题，尚不支持新链路全量替换；事后字段—值诊断须与正式检索分数分开。
-后续用户将本阶段收敛为框架与完整短表自动补充：每张含来源≤1200字符、每次结果最多2张，长表跳过。指定文档/页码访问与复杂语义关联留待后续升级，本阶段不再扩展其效果评测或作为框架验收阻塞；历史结果仍保留。
+## 历史实验摘要
 
-旧PDF链路清理另行验证：迁移阶段210项通过；清理后专项294项通过，完整tests为675通过、3项已有MCP兼容入口失败。
-当前结构和验证入口见[建库模块说明](../knowledge/ingestion/README.md)，不覆盖此前真实模型评测分数。
+以下为原记录的摘要，本次文档清理没有重跑实验或重新核验临时产物。
+
+| 阶段 | 范围 | 当时结果与限制 |
+|---|---|---|
+| 2026-12-07 首轮新旧建库对照 | 9 份页包、13 页、60 次真实模型调用 | 评级题旧／新均 5/8；其他数值题 9/11 → 6/11，暴露整篇拒绝、错页、单位关联与补表成本问题 |
+| 2026-12-07 简化初版最终对照 | 11 份报告的 14 份页包、18 页、26 题、102 次真实模型调用 | 旧 21/26、新 25/26；短表补充未增加正确题数，输入增加约 15.2%；续表仍有漏召回 |
+| 2026-12-15 图表上下文修复前后 | 4 份完整 PDF、122 页、同一固定 15 题 | 修复前 Top-3 为 8/15，加入主题后 14/15，唯一标题回取后 15/15；后两组复用解析产物，不是重新转换 PDF |
+
+各阶段题集和规则不同，不能串成连续质量提升曲线。历史实验使用的
+`experiments/pdf_ingestion` 已不存在，临时证据包不是仓库内可复现基线。
+仅依赖该目录的 7 个旧测试文件及无测试用例的静态问答文件已清理；
+当前解析、质量、来源、API 和架构回归继续保留。
+
+后续实现的专项记录见[文档索引](README.md)。真实评测应记录代码版本、语料快照、
+设备与模型、候选数、批次大小、缓存状态和并发度，分别报告质量及 P50/P95 延迟。
 
 ## 离线回归
 
 优先运行与改动相关的最小测试：
 
 ```powershell
-conda run -n new_agent python -m pytest tests/api/test_stream.py -q
+conda run -n new_agent python -m pytest tests/api/test_usage.py -q
 conda run -n new_agent python -m pytest tests/test_skills.py -q
 ```
 
@@ -30,6 +42,35 @@ conda run -n new_agent python -m pytest tests/api -q
 
 API 测试使用 FakeAgent 和 fakeredis，不访问真实 LLM、Redis、PostgreSQL 或外网。
 Streamlit 入口位于 `scripts/streamlit_app.py`，不属于 pytest 测试集。
+
+## 提示词与研究 Skill 同题对照
+
+2026-12-18的60轮真实调用对照、来源核验与剩余问题见
+[研究提示词验收记录](research-prompt-validation-2026-12-18.md)。
+
+`scripts/compare_research_prompts.py` 是显式付费的完整 Agent 验收脚本，不属于离线 pytest。
+它使用真实 Knowledge HTTP 与已配置的 DeepSeek，发送命中的文档文字和按需原图；会话使用
+MemorySaver，不连接 PostgreSQL，也不允许执行文件生成或联网搜索工具。
+
+修改前先把 `react_agent/agent/prompts.py` 和
+`react_agent/skills/builtin/industry_market_research/SKILL.md` 复制到新的系统临时目录，
+分别命名为 `baseline_prompts.py`、`baseline_skill.md`，再修改工作区并执行：
+
+```powershell
+conda run -n new_agent python -m scripts.compare_research_prompts `
+  --baseline-dir "$baselineDir" --output "$baselineDir/results.json" `
+  --repeats 3 --max-calls 120 --allow-paid
+```
+
+`$baselineDir` 指上述快照目录；结果路径必须尚不存在。两组各以新内存会话顺序回答同样五题，
+重复间交替组别顺序。原会话的医疗总结、ERP原图读数和增长计算为前三题，另有明确CAGR题和
+确保触发行业研究Skill的有限总结题。脚本保存回答、来源工具结果、实际Skill选择、用量、
+图片诊断、配置和提示词快照/哈希；工具预算、模型参数和知识库保持一致。
+
+`--variants candidate` 可只复测后续候选；此前基线仍须保留，不能把已调参的候选充作独立基线。
+`--max-calls` 限制脚本级模型调用次数；Provider内部重试可能额外发送请求。
+Redis会被预热，耗时只作参考，不能视为严格冷缓存延迟对照。
+结果需人工核对必要字段、来源与额外推断，字数和Token下降不等于答案质量提高。
 
 本次功能相关的组合回归：
 
@@ -78,7 +119,7 @@ conda run -n new_agent python -m eval.dataset.audit `
 
 不调用生成或裁判 LLM，但会访问真实 Knowledge Service，并可能执行本地 Embedding
 与 Reranker，因此不等于无外部依赖的离线单元测试。专用 Trace API 还要求
-`KNOWLEDGE_SERVICE_EVALUATION_API_ENABLED=true`（开发 Compose 已显式开启）：
+`KNOWLEDGE_SERVICE_EVALUATION_API_ENABLED=true`（按需在服务端显式开启）：
 
 ```powershell
 conda run -n new_agent python -m eval.run_eval --deterministic_only --n 150
@@ -186,20 +227,3 @@ docker compose @compose --profile eval run --rm eval-runner `
 
 当前已知待补齐的边界包括空正文异常输入容错、预算裁剪对去重关联字段的保留，以及历史
 证据选择对后续检索的覆盖。低概率预算边界不应仅因普通短对话没有触发就标为已通过。
-
-## 2026-12-02 本地抽查记录（非性能基线）
-
-- 上述组合离线回归通过 105 项；不是全仓测试或真实服务压测。
-- SPD 追问保存的真实 Input 为 12 条消息、5 个 L0 历史轮次，本轮没有工具调用；
-  Provider 输入 18,326 Token，本地估算 39,530，耗时约 14.7 秒，未触发 L1–L3。
-- SPD 上一轮两次检索共返回 5 个唯一原始 Chunk，但历史摘录只保留前三条，其中含目录，
-  第 29 页两条正文未进入下一轮结构化证据。原始工具消息仍在数据库；这是记忆选择限制，
-  不是数据库丢失或 Token 预算裁剪。
-- 储能对话中出现过一次 150 秒工具超时，后续检索恢复完成。服务端当时缺少阶段 INFO 日志，
-  无法精确归因超时阶段；成功调用的 `meta.timings` 显示 CPU 重排占主要耗时。
-- 对话中能观察到来源冲突识别，也存在过度推断、历史引用与原文边界混淆、回答过长等问题。
-  这些观察不构成事实正确率、召回率或 P95 性能承诺。
-
-原有建库耗时对比缺少可复现的硬件、语料版本和运行配置记录，不作为当前性能基线。
-新的基线应记录代码版本、语料快照、设备/线程、模型版本、候选数、批次大小、缓存命中状态、
-并发度与冷/热启动条件，并分别报告建库阶段耗时和在线查询 P50/P95。

@@ -159,21 +159,23 @@ Query
 
 ### 相邻正文补齐与查询接口
 
-PDF 建库在最终解析顺序上记录 `sequence_index`（从 0 开始，包含非正文）、
-`adjacency_version=2` 和可选的 `previous_chunk_id` / `next_chunk_id`。
-只有同一 PDF 中直接相邻、页码相同或连续且顺序可靠的两个 `text` Chunk 才连接；
-已识别的非正文、未知页码、缺页或不可靠顺序会断链，不跳过表格寻找更远正文。
-位置相邻不承诺主题相同，也不代表图表语义识别已经完成。
+PDF 建库从原始 Block 顺序生成 `sequence_index`、`adjacency_version=3`、
+`section_id` 及可选的 `previous_chunk_id / next_chunk_id`。
+只有同文档、同章节、页距不超过 1 且顺序可靠的正文才能连接；允许跨过可靠的文字页眉页脚，
+图表、目录、隔离块及其他被抑制内容仍会断链。读取端复核来源、质量与反向引用。
+旧版关系不在查询时猜测升级，普通增量建库也不会自动重算未变文件。
+位置相邻不承诺主题相同，具体规则见[邻接验证](neighbor-context-validation-2026-12-16.md)。
 
 PDF准入按文档和块分级：`BlockInfo.quality_state`为usable/uncertain/excluded。文档级故障拒绝整篇；局部隔离块保留原文，但不进入索引、正文邻接或父表回取；未确认表在检索与显式回取中均有提示，不自动补表。
 Local重试条件独立于最终准入，早停候选不得在Docling失败后回填。审计区分accepted、accepted_with_warnings、accepted_partial及rejected；批次details.quality_files报告部分可用文件及块计数。
 
-新结构化PDF路径使用`adjacency_version=2`：以完整原始Block序列计算关系，图片、表格、目录、章节及不可靠顺序阻断正文邻接。
-旧直接解析接口和版本1邻接生成已移除，不再依据剩余Chunk顺序推断关系。
-正文到表格只连接同页原始Block直接相邻的对象，记录块ID引用；原始证据不拼入索引正文。
+正文到表格只连接同页、同章节中结构可靠的相邻对象，可跨过可靠的文字页眉页脚；
+关系保存为块 ID 引用，原始证据不拼入索引正文。
 
-Agent 构造当前轮模型输入（含 Finalizer）时，按 ID 临时读取相邻正文，每次 RAG 最多新增
-6 个邻居，排除当前轮全部 Anchor ID 后去重。缺失、非正文、跨来源或读取失败时不追加。
+Agent 构造当前轮模型输入（含 Finalizer）时按 ID 临时回读；每个用户轮次共享最多
+6 个正文邻居、2 张完整短表、16000 字符的补充额度，排除当前轮全部 Anchor ID 后去重。
+缺失、非正文、跨来源或读取失败时不追加。
+
 同一用户轮次中的 RAG 正文进一步按 ID 去重，Anchor 优先，同为 Anchor 优先保留更完整正文；
 只剩重复内容的 ToolMessage 保留协议外壳及引用。该步骤不额外扣减 RAG 工具次数。
 
@@ -187,8 +189,8 @@ Agent通过现有RAG工具的读表参数继续读取，显式调用仍计入原
 
 缓存和 Checkpoint 工具消息保留各次原始 Top-K，仍可能含重复命中；邻居不写入工具消息或
 派生证据摘录。每次输入重新扩展，历史用户轮次不扩展。恢复执行需重读当前库，Checkpoint
-不保证复现知识库重建前的邻居。临时扩展受模型总预算约束，目前不保证预算紧张时 Anchor
-正文优先于邻居，裁剪时部分去重关联字段也尚未保留。
+不保证复现知识库重建前的邻居。临时扩展受模型总预算约束，预算紧张时先尝试保留原始命中，
+再添加邻居；展示仍按原阅读顺序。预算裁剪后部分去重关联字段的保留仍有待完善。
 
 受鉴权保护的 `GET /api/v1/admin/chunks?chunk_ids=ID_A&chunk_ids=ID_B` 提供批量 ID 读取：
 
@@ -268,7 +270,7 @@ MCP 使用 stdio 协议。默认只暴露信息查询与 RAG 能力，诊断和�
 
 - Agent Checkpoint：PostgreSQL、SQLite 或 Memory。
 - Redis：语义缓存、限流和预算，不保存 Agent 对话或BM25索引。
-- Chunk Store：RAG 逻辑语料快照。
+- SQLite Chunk Store：正文及完整元数据的唯一持久化来源，FTS5 随正文事务更新。
 - Chroma：可重建的向量索引。
 - PostgreSQL/SQLite Checkpointer：用户会话状态。
 

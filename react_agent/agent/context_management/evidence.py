@@ -214,6 +214,7 @@ def render_historical_evidence_index(
     *,
     omitted_count: int = 0,
     max_records: int | None = None,
+    include_locators: bool = True,
 ) -> str:
     """渲染跨轮来源目录；只证明曾检索到，不宣称已核实或已采用。"""
     visible = records if max_records is None else records[-max(0, max_records):]
@@ -232,7 +233,7 @@ def render_historical_evidence_index(
                     "source_file": record.get("source"),
                     "source_page": record.get("page"),
                     **({"source_pages": record["source_pages"]} if record.get("source_pages") else {}),
-                    "chunk_id": record.get("chunk_id"),
+                    **({"chunk_id": record.get("chunk_id")} if include_locators else {}),
                     "retrieval_status": "retrieved",
                 },
                 ensure_ascii=False,

@@ -427,7 +427,11 @@ def test_runtime_selects_model_and_tool_catalog(monkeypatch) -> None:
         "md_tool",
     ]
     assert dependencies.tool_names_for(ToolCapability.KNOWLEDGE_RETRIEVAL)==frozenset({
-        "query_internal_knowledge","read_internal_evidence"})
+        "query_internal_knowledge"})
+    assert dependencies.tool_names_for(ToolCapability.EVIDENCE_READING) == frozenset({
+        "read_internal_evidence"})
+    assert dependencies.knowledge_tool_names() == frozenset({
+        "query_internal_knowledge", "read_internal_evidence"})
     asyncio.run(runtime.close())
 
 

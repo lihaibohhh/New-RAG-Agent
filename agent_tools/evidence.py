@@ -141,10 +141,11 @@ class FigureQuestionReader:
 
 
 def create_evidence_tool(
-    *, retrieval_service: RagService, vision_reader: FigureQuestionReader
+    *, retrieval_service: RagService, vision_reader: FigureQuestionReader,
+    direct_images: bool = False,
 ):
     @tool(
-        description="已有知识库命中后读取同页原始图表。action=list先返回页内图表目录，按准确图题选择block_id；action=table按row_query关键词读取目标行，保留表头和原始数值；action=figure把指定原图交给视觉模型核对query中的颜色、轴或单位问题。必须提供已检索到的anchor_chunk_id，不接受文件路径或任意页码。不能把相邻图或正文四舍五入值代替目标表格。"
+        description="已有知识库命中后读取同页原始图表。action=list先返回页内图表目录，按准确图题选择block_id；action=table按row_query关键词读取目标行，保留表头和原始数值；action=figure按query选择指定原图进行核验，主模型模式下原图附在下一次模型输入，独立读取模式下返回视觉解释。历史图片可使用引用目录的anchor_chunk_id和block_id重新选择。必须提供已检索到的anchor_chunk_id，不接受文件路径或任意页码。不能把相邻图或正文四舍五入值代替目标表格。"
     )
     async def read_internal_evidence(
         anchor_chunk_id: str,
@@ -222,6 +223,20 @@ def create_evidence_tool(
                     query=query,
                     code="NOT_FOUND",
                     message="命中条目或图像证据已不可用",
+                )
+            if direct_images:
+                return tool_success(
+                    tool_name=NAME, query=query,
+                    data={"image_reference": {
+                        "anchor_chunk_id": anchor_chunk_id,
+                        "figure_block_id": block_id,
+                        "asset_id": evidence.asset_id,
+                        "sha256": evidence.sha256,
+                        "source_file": evidence.source_file,
+                        "source_pages": list(evidence.source_pages),
+                        "query": query,
+                    }, "note": "已选择原图供主模型本次调用查看；引用本身不证明图中事实。"},
+                    meta={"result_kind": "figure_reference"},
                 )
             answer, usage = await vision_reader.read(evidence, query)
             identity = json.dumps(

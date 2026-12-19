@@ -15,6 +15,7 @@ from react_agent.agent.context_management.segmentation import (
     segment_turn_blocks,
 )
 from react_agent.agent.context_management.turn_memory import turn_id_for_block
+from react_agent.agent.context_management.visibility import evidence_view, tool_payload_view
 from react_agent.agent.tool_flow import (
     decode_retrieval_outcome,
     extract_tool_call_ids,
@@ -59,10 +60,8 @@ def _history_evidence_record(
         "kind": memory_record.kind,
         "query": memory_record.query,
         "exact_excerpt": excerpt,
-        "rank": memory_record.rank,
         "excerpt_truncated": memory_record.excerpt_truncated
         or len(excerpt) < len(memory_record.exact_excerpt),
-        "tool_message_id": memory_record.tool_message_id,
     }
     if memory_record.kind == "rag":
         record.update(
@@ -92,7 +91,7 @@ def _effective_level(memory: TurnMemory, requested: str | None) -> str:
 
 
 def _render_historical_assistant_message(
-    memory: TurnMemory, *, level: str
+    memory: TurnMemory, *, level: str, include_locators: bool = True
 ) -> str:
     parts: list[str] = []
     if level == "L3":
@@ -124,14 +123,14 @@ def _render_historical_assistant_message(
         )
         parts.extend(
             json.dumps(
-                _history_evidence_record(
+                evidence_view(_history_evidence_record(
                     record,
                     max_excerpt_chars=(
                         _L1_WEB_EXCERPT_CHARS
                         if level == "L1" and record.kind == "web_search"
                         else max_excerpt_chars
                     ),
-                ),
+                ), include_locators=include_locators),
                 ensure_ascii=False,
                 separators=(",", ":"),
                 default=str,
@@ -178,6 +177,7 @@ def project_historical_turns(
     turn_memories: list[dict[str, Any]],
     *,
     level_overrides: dict[str, str] | None = None,
+    include_locators: bool = True,
 ) -> list[Any]:
     """将已完成轮次投影为用户原文与无工具协议的助手历史。
 
@@ -204,7 +204,7 @@ def project_historical_turns(
         )
         level = _effective_level(memory, overrides.get(memory.turn_id))
         assistant_content = _render_historical_assistant_message(
-            memory, level=level
+            memory, level=level, include_locators=include_locators
         )
         if assistant_content:
             projected.append(AIMessage(content=assistant_content))
@@ -215,7 +215,7 @@ def _dump(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
 
 
-def _project_envelope(payload: dict[str, Any], original_chars: int, limit: int) -> str:
+def _project_envelope(payload: dict[str, Any], limit: int) -> str:
     data = payload.get("data")
     error = payload.get("error")
     projected: dict[str, Any] = {
@@ -228,7 +228,7 @@ def _project_envelope(payload: dict[str, Any], original_chars: int, limit: int) 
             if isinstance(error, dict)
             else str(error)[:160] if error is not None else None
         ),
-        "meta": {"context_truncated": True, "original_chars": original_chars},
+        "meta": {"context_truncated": True},
     }
     preview = _dump(data)
     low, high = 0, len(preview)
@@ -251,13 +251,13 @@ def _project_envelope(payload: dict[str, Any], original_chars: int, limit: int) 
             "ok": payload.get("ok"),
             "tool": payload.get("tool"),
             "error_code": error.get("code") if isinstance(error, dict) else None,
-            "meta": {"context_truncated": True, "original_chars": original_chars},
+            "meta": {"context_truncated": True},
         }
     )
 
 
 def _project_retrieval_payload(
-    payload: dict[str, Any], original_chars: int, limit: int
+    payload: dict[str, Any], limit: int
 ) -> str:
     """按当前模型输入预算投影 RAG 正文，并保留可见引用位置。"""
     outcome = decode_retrieval_outcome(payload)
@@ -271,7 +271,6 @@ def _project_retrieval_payload(
         "meta": {
             "result_kind": "knowledge_retrieval",
             "context_truncated": True,
-            "original_chars": original_chars,
             "retrieval_hit": outcome.retrieval_hit,
             "total_results": outcome.total_results,
             "visible_results": 0,
@@ -302,8 +301,7 @@ def _project_retrieval_payload(
         for key in (
             "role", "position", "anchor_chunk_id", "supplement_kind", "table_block_id",
             "row_start", "row_end", "total_rows", "next_row_start", "issues",
-            "figure_block_id", "vision_generated", "uncertain", "input_sha256",
-            "attachment_anchor_id",
+            "figure_block_id", "vision_generated", "uncertain",
         ):
             if key in raw:
                 item[key] = raw[key]
@@ -400,24 +398,30 @@ def _project_retrieval_payload(
 
 def project_tool_content(content: str, max_chars: int) -> str:
     """保留结果状态和 RAG 溯源；任何省略均显式标记。"""
-    if len(content) <= max_chars:
-        return content
     try:
         payload = json.loads(content)
     except (TypeError, ValueError):
+        if len(content) <= max_chars:
+            return content
         marker = "\n[工具结果仅为前缀；其余正文因本次模型输入预算被截断]"
         limit = max(max_chars, len(marker))
         return content[: max(0, limit - len(marker))] + marker
     if not isinstance(payload, dict):
+        if len(content) <= max_chars:
+            return content
         marker = "\n[工具结果仅为前缀；其余正文因本次模型输入预算被截断]"
         limit = max(max_chars, len(marker))
         return content[: max(0, limit - len(marker))] + marker
+    payload = tool_payload_view(payload)
+    visible_content = _dump(payload)
+    if len(visible_content) <= max_chars:
+        return visible_content
     limit = max(max_chars, _MIN_ENVELOPE_CHARS)
     if is_retrieval_payload(payload):
-        projected = _project_retrieval_payload(payload, len(content), limit)
+        projected = _project_retrieval_payload(payload, limit)
     else:
-        projected = _project_envelope(payload, len(content), limit)
-    return projected if len(projected) < len(content) else content
+        projected = _project_envelope(payload, limit)
+    return projected if len(projected) < len(visible_content) else visible_content
 
 
 def _project_tool_messages_in_range(

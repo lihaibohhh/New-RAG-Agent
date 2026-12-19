@@ -249,6 +249,7 @@ def select_context_messages(
     conversation_evidence_omitted_count: int,
     historical_source_messages: list[Any] | None = None,
     turn_memories: list[dict[str, Any]] | None = None,
+    include_locators: bool = True,
 ) -> ContextSelection:
     """统一应用历史上限与总输入预算，保持当前轮工具交换完整。"""
     original_segments = segment_current_turn(messages)
@@ -280,6 +281,7 @@ def select_context_messages(
             source_history,
             list(turn_memories or []),
             level_overrides=turn_levels,
+            include_locators=include_locators,
         )
 
     def reproject_turn_history() -> list[Any]:
@@ -372,6 +374,7 @@ def select_context_messages(
                 historical_records,
                 omitted_count=conversation_evidence_omitted_count,
                 max_records=historical_evidence_limit,
+                include_locators=include_locators,
             )
         else:
             historical_evidence_text = ""
