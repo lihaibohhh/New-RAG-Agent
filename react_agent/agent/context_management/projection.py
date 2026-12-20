@@ -319,7 +319,7 @@ def _project_retrieval_payload(
                                 content_truncated=True, next_offset=raw.get("offset", 0))
                 else:
                     item.update(
-                        content="表格正文因上下文预算未展示；请按anchor_chunk_id及table_block_id重新读取所需行。",
+                        content="表格正文因上下文预算未展示；请用read_internal_evidence(action=table)，传anchor_chunk_id及block_id重新读取所需行。",
                         content_truncated=True,
                         next_row_start=raw.get("row_start", 0),
                     )

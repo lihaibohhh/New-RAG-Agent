@@ -471,7 +471,7 @@ def test_catalog_is_bounded_without_turning_titles_into_content_evidence():
 
 
 @pytest.mark.asyncio
-async def test_missing_figure_target_returns_catalog_without_calling_model(tmp_path):
+async def test_missing_figure_target_requires_explicit_catalog_without_calling_model(tmp_path):
     from types import SimpleNamespace
 
     _, _, _, anchor, pages, tables = setup(tmp_path)
@@ -494,6 +494,8 @@ async def test_missing_figure_target_returns_catalog_without_calling_model(tmp_p
     result = await tool.ainvoke(
         {"anchor_chunk_id": anchor, "action": "figure", "query": "图中单位？"}
     )
+    assert not result["ok"] and result["error"]["code"] == "BAD_INPUT"
+    result = await tool.ainvoke({"anchor_chunk_id": anchor, "action": "list"})
     assert result["ok"] and result["meta"]["result_kind"] == "evidence_catalog"
     assert result["data"]["items"] and "results" not in result["data"]
 

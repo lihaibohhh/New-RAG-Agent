@@ -11,8 +11,8 @@ def test_tool_usage_survives_bounded_history_rollover() -> None:
         }
     )
     current_runs = [
-        {"tool": "query_internal_knowledge", "query": "rag-1"},
-        {"tool": "query_internal_knowledge", "query": "rag-2"},
+        {"tool": "search_knowledge_base", "query": "rag-1"},
+        {"tool": "search_knowledge_base", "query": "rag-2"},
         {"tool": "search", "query": "search-1"},
         {"tool": "search", "query": "search-2"},
     ]

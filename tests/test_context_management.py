@@ -588,7 +588,7 @@ def test_model_context_builds_system_directive_history_and_evidence() -> None:
     tool_payload = json.dumps(
         {
             "ok": True,
-            "tool": "query_internal_knowledge",
+            "tool": "search_knowledge_base",
             "query": "资本开支",
             "data": {"results": []},
             "error": None,
@@ -604,14 +604,14 @@ def test_model_context_builds_system_directive_history_and_evidence() -> None:
                 tool_calls=[
                     {
                         "id": "call-1",
-                        "name": "query_internal_knowledge",
+                        "name": "search_knowledge_base",
                         "args": {},
                     }
                 ],
             ),
             ToolMessage(
                 tool_call_id="call-1",
-                name="query_internal_knowledge",
+                name="search_knowledge_base",
                 content=tool_payload,
             ),
         ],
@@ -763,7 +763,7 @@ def test_finalization_context_recovers_rag_evidence_from_tool_message() -> None:
     rag_payload = json.dumps(
         {
             "ok": True,
-            "tool": "query_internal_knowledge",
+            "tool": "search_knowledge_base",
             "query": "资本开支",
             "data": {
                 "results": [
@@ -788,14 +788,14 @@ def test_finalization_context_recovers_rag_evidence_from_tool_message() -> None:
                 tool_calls=[
                     {
                         "id": "rag-1",
-                        "name": "query_internal_knowledge",
+                        "name": "search_knowledge_base",
                         "args": {"query": "资本开支"},
                     }
                 ],
             ),
             ToolMessage(
                 tool_call_id="rag-1",
-                name="query_internal_knowledge",
+                name="search_knowledge_base",
                 content=rag_payload,
             ),
         ]
@@ -824,7 +824,7 @@ def test_finalization_context_prefers_full_rag_tool_evidence_over_ledger() -> No
     rag_payload = json.dumps(
         {
             "ok": True,
-            "tool": "query_internal_knowledge",
+            "tool": "search_knowledge_base",
             "query": "关键结论",
             "data": {
                 "results": [
@@ -849,14 +849,14 @@ def test_finalization_context_prefers_full_rag_tool_evidence_over_ledger() -> No
                 tool_calls=[
                     {
                         "id": "rag-1",
-                        "name": "query_internal_knowledge",
+                        "name": "search_knowledge_base",
                         "args": {"query": "关键结论"},
                     }
                 ],
             ),
             ToolMessage(
                 tool_call_id="rag-1",
-                name="query_internal_knowledge",
+                name="search_knowledge_base",
                 content=rag_payload,
             ),
         ],
@@ -891,7 +891,7 @@ def test_finalization_context_prefers_full_rag_tool_evidence_over_ledger() -> No
     assert rendered.count("[来源：report.pdf 第8页]") == 1
     assert "chunk_id" not in rendered
     assert "rag-1" not in rendered
-    assert "query_internal_knowledge" not in rendered
+    assert "search_knowledge_base" not in rendered
     assert not any(isinstance(message, ToolMessage) for message in context.messages)
     assert not any(
         isinstance(message, AIMessage) and message.tool_calls
@@ -1290,7 +1290,7 @@ def test_total_budget_drops_whole_turn_with_parallel_tool_results() -> None:
 
 def test_budget_counts_transient_evidence_after_projection() -> None:
     tool_message = ToolMessage(
-        tool_call_id="call-1", name="query_internal_knowledge", content="结果"
+        tool_call_id="call-1", name="search_knowledge_base", content="结果"
     )
     state = State(
         messages=[
@@ -1298,7 +1298,7 @@ def test_budget_counts_transient_evidence_after_projection() -> None:
             AIMessage(
                 content="",
                 tool_calls=[
-                    {"id": "call-1", "name": "query_internal_knowledge", "args": {}}
+                    {"id": "call-1", "name": "search_knowledge_base", "args": {}}
                 ],
             ),
             tool_message,
@@ -1390,7 +1390,7 @@ def test_rag_minimal_projection_never_claims_no_retrieval_hit() -> None:
     content = json.dumps(
         {
             "ok": True,
-            "tool": "query_internal_knowledge",
+            "tool": "search_knowledge_base",
             "query": "问题",
             "data": {
                 "results": [
@@ -1421,7 +1421,7 @@ def test_budget_projects_rag_body_but_keeps_visible_provenance() -> None:
     content = json.dumps(
         {
             "ok": True,
-            "tool": "query_internal_knowledge",
+            "tool": "search_knowledge_base",
             "query": "资本开支",
             "data": {
                 "results": [
@@ -1442,12 +1442,12 @@ def test_budget_projects_rag_body_but_keeps_visible_provenance() -> None:
         AIMessage(
             content="",
             tool_calls=[
-                {"id": "call-1", "name": "query_internal_knowledge", "args": {}}
+                {"id": "call-1", "name": "search_knowledge_base", "args": {}}
             ],
         ),
         ToolMessage(
             tool_call_id="call-1",
-            name="query_internal_knowledge",
+            name="search_knowledge_base",
             content=content,
         ),
     ]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 import logging
+import json
 from typing import Any, Literal
 
 from langchain_core.messages import AIMessage
@@ -79,6 +80,12 @@ def _build_system_prompt(
         search_call_limit=config.search_call_limit,
         total_tool_call_limit=config.total_tool_call_limit,
     )
+    if state.retrieval_scope is not None:
+        system_prompt += (
+            "\n【调用方指定的本轮知识范围】" + json.dumps(state.retrieval_scope, ensure_ascii=False)
+            + "\n知识搜索使用search_document_knowledge，缺省范围由执行器补齐；不得扩大范围或使用全库搜索。"
+            "证据读取也须遵守该范围。历史对话中其他范围的内容不得作为本轮报告证据。"
+        )
     selection = SkillSelection.from_state(state.selected_skill)
     if selection is not None and dependencies.skill_registry is not None:
         skill = dependencies.skill_registry.resolve(selection)

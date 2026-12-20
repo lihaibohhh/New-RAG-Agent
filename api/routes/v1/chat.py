@@ -13,6 +13,8 @@ v1 Chat routes — Phase 1: token 级流式 SSE；Phase 2: auth + 限流 + 预�
 
 from __future__ import annotations
 
+from knowledge.contracts import DocumentScope
+
 import asyncio
 import json
 import logging
@@ -213,6 +215,7 @@ async def _stream_v1_generator(
     thread_id: str,
     session_id: str,
     bucket_key: str = "",
+    retrieval_scope: DocumentScope | None = None,
 ) -> AsyncGenerator[str, None]:
     """
     Token 级 SSE 生成器。
@@ -257,6 +260,7 @@ async def _stream_v1_generator(
             async for ev in agent.stream_events(
                 messages=[HumanMessage(content=message)],
                 thread_id=thread_id,
+                **({"retrieval_scope": retrieval_scope} if retrieval_scope is not None else {}),
             ):
                 frame = _map_event(ev, state, agent, start)
                 if frame:
@@ -494,7 +498,7 @@ async def chat_stream(
 
     return StreamingResponse(
         _stream_v1_generator(
-            request, agent, req.message, thread_id, session_id, bucket_key
+            request, agent, req.message, thread_id, session_id, bucket_key, req.retrieval_scope
         ),
         media_type="text/event-stream",
         headers={
@@ -535,6 +539,7 @@ async def chat_invoke(
         result = await agent.invoke(
             messages=[HumanMessage(content=req.message)],
             thread_id=thread_id,
+            **({"retrieval_scope": req.retrieval_scope} if req.retrieval_scope is not None else {}),
         )
     except ContextBudgetExceeded as exc:
         status, title, detail = _context_budget_problem(exc)

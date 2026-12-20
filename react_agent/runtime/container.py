@@ -25,7 +25,7 @@ from knowledge.services import RagService
 from agent_tools.documents.docx import create_docx_tool
 from agent_tools.documents.excel import create_excel_tool
 from agent_tools.documents.markdown import create_markdown_tool
-from agent_tools.rag import create_rag_tool
+from agent_tools.rag import create_search_tools
 from agent_tools.evidence import FigureQuestionReader, create_evidence_tool
 from agent_tools.search import create_search_tool
 from react_agent.models import load_chat_model
@@ -90,7 +90,7 @@ def _compose_agent_dependencies(
 ) -> AgentDependencies:
     """Select the model adapter and the exact tool set injected into Agent."""
     _validate_model_context_budget(agent_context)
-    rag_tool = create_rag_tool(
+    global_tool, scoped_tool = create_search_tools(
         retrieval_service=rag_service,
         max_retries=settings.tools.rag.max_retries,
         timeout=settings.tools.rag.client_timeout,
@@ -108,13 +108,15 @@ def _compose_agent_dependencies(
     markdown_tool = create_markdown_tool(output_dir=output_dir)
     tools: tuple[Any, ...] = (
         excel_tool,
-        rag_tool,
+        global_tool,
+        scoped_tool,
         evidence_tool,
         docx_tool,
         markdown_tool,
     )
     capabilities = {
-        rag_tool.name: frozenset({ToolCapability.KNOWLEDGE_RETRIEVAL}),
+        global_tool.name: frozenset({ToolCapability.KNOWLEDGE_RETRIEVAL}),
+        scoped_tool.name: frozenset({ToolCapability.KNOWLEDGE_RETRIEVAL}),
         evidence_tool.name: frozenset({ToolCapability.EVIDENCE_READING}),
     }
     if agent_context.enable_web_search:

@@ -200,7 +200,7 @@ def bound_retrieval_payload(payload: dict[str, Any], max_chars: int) -> str:
                                 content_truncated=True, next_offset=raw.get("offset", 0))
                 else:
                     item.update(
-                        content="表格正文因工具结果预算未展示；请按anchor_chunk_id、table_block_id及较小行范围继续读取。",
+                        content="表格正文因工具结果预算未展示；请用read_internal_evidence(action=table)，传anchor_chunk_id、block_id及较小行范围继续读取。",
                         content_truncated=True,
                         next_row_start=raw.get("row_start", 0),
                     )
@@ -439,6 +439,48 @@ def _validated_tool_messages(
 
 
 async def execute_dynamic_tools(
+    state: State,
+    config: RunnableConfig,
+    dependencies: AgentDependencies,
+) -> dict[str, Any]:
+    """先执行显式范围检查，再复用工具预算、并发与协议处理。"""
+    from knowledge.contracts import DocumentScope, KnowledgeValidationError
+    from react_agent.agent.tool_flow.scope_guard import constrain_call
+
+    last = state.messages[-1] if state.messages else None
+    if state.retrieval_scope is None or not isinstance(last, AIMessage) or not last.tool_calls:
+        return await _execute_dynamic_tools(state, config, dependencies)
+    _, active_names = dependencies.active_tools()
+    effective, blocked = [], []
+    for call in last.tool_calls:
+        if call["name"] not in active_names or call["name"] not in dependencies.knowledge_tool_names():
+            effective.append(call)
+            continue
+        try:
+            bound = DocumentScope(**state.retrieval_scope)
+            effective.append(await constrain_call(call, bound, dependencies))
+        except (KnowledgeValidationError, TypeError, ValueError) as exc:
+            blocked.append((call, "SCOPE_VIOLATION", str(exc), {"executed": False, "scope": state.retrieval_scope}))
+        except Exception:
+            logger.exception("scope_anchor_check_failed")
+            blocked.append((call, "SCOPE_CHECK_FAILED", "无法核实来源范围，请改用文档和页码定位", {"executed": False}))
+    normalized = last.model_copy(update={"tool_calls": effective})
+    result = await _execute_dynamic_tools(
+        replace(state, messages=[*state.messages[:-1], normalized]), config, dependencies,
+    )
+    # 用同一消息 ID 更新已注入的有效参数，供后续去重和审计使用。
+    effective_by_id = {call["id"]: call for call in effective}
+    complete = last.model_copy(update={
+        "tool_calls": [effective_by_id.get(call["id"], call) for call in last.tool_calls],
+    })
+    result["messages"] = [complete, *_validated_tool_messages(
+        complete, result.get("messages", []) + _tool_budget_messages(blocked),
+        max_chars=dependencies.config.max_tool_output_chars,
+    )]
+    return result
+
+
+async def _execute_dynamic_tools(
     state: State,
     config: RunnableConfig,
     dependencies: AgentDependencies,
@@ -691,13 +733,6 @@ def _normalized_query(tool_call: Any) -> str:
             args.get("block_id"),args.get("query",""),args.get("row_query",""),
             args.get("row_start",0),args.get("row_end"),args.get("offset",0),args.get("max_chars",2000),
             *scope_values],ensure_ascii=True,separators=(",",":"))
-    if isinstance(args, dict) and args.get("table_chunk_id") is not None:
-        # 行范围是读表操作的一部分；不同页可续读，相同范围仍受重复拦截。
-        return "table_read:" + json.dumps(
-            [args.get("table_chunk_id"), args.get("table_block_id"),
-             args.get("row_start", 0), args.get("row_end")],
-            ensure_ascii=True, separators=(",", ":"),
-        )
     query = " ".join(_tool_query(tool_call).casefold().split())
     return query + ":scope:" + json.dumps(scope_values, ensure_ascii=True) if has_scope else query
 

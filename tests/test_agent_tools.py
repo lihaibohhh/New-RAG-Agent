@@ -12,7 +12,7 @@ from react_agent.agent.tool_flow import (
 )
 from agent_tools.contracts.results import tool_success
 from agent_tools.sql import create_sql_tool
-from agent_tools.rag import create_rag_tool
+from agent_tools.rag import create_search_tools
 from knowledge.contracts import RetrievedChunk, RetrievalResult
 
 
@@ -44,7 +44,7 @@ async def test_rag_tool_exposes_cache_diagnostics_through_bounded_meta() -> None
                 best_similarity=0.97,
             )
 
-    tool = create_rag_tool(
+    tool, _ = create_search_tools(
         retrieval_service=FakeRag(), max_retries=0, timeout=5
     )
     payload = await tool.ainvoke({"query": "示例问题"})

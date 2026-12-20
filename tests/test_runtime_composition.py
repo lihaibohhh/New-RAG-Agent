@@ -48,7 +48,7 @@ from react_agent.runtime.container import (
 )
 from agent_tools.documents.markdown import create_markdown_tool
 from agent_tools.config import SearchToolConfig
-from agent_tools.rag import create_rag_tool
+from agent_tools.rag import create_search_tools
 from agent_tools.search import create_search_tool
 
 
@@ -198,7 +198,7 @@ async def test_rag_tool_uses_only_injected_retrieval_service() -> None:
             )
 
     service = FakeRetrievalService()
-    rag_tool = create_rag_tool(
+    rag_tool, _ = create_search_tools(
         retrieval_service=service,
         max_retries=0,
         timeout=1,
@@ -235,7 +235,7 @@ async def test_search_tool_uses_runtime_selected_client() -> None:
     assert requested_sizes == [7]
     assert payload["ok"] is True
     assert payload["meta"]["max_results"] == 7
-    assert "query_internal_knowledge" not in search_tool.description
+    assert "search_knowledge_base" not in search_tool.description
     assert "has_relevant_content" not in search_tool.description
     assert "知识检索" in search_tool.description
 
@@ -421,17 +421,18 @@ def test_runtime_selects_model_and_tool_catalog(monkeypatch) -> None:
     assert [tool.name for tool in dependencies.tools] == [
         "search",
         "make_excel_table",
-        "query_internal_knowledge",
+        "search_knowledge_base",
+        "search_document_knowledge",
         "read_internal_evidence",
         "docx_tool",
         "md_tool",
     ]
     assert dependencies.tool_names_for(ToolCapability.KNOWLEDGE_RETRIEVAL)==frozenset({
-        "query_internal_knowledge"})
+        "search_knowledge_base", "search_document_knowledge"})
     assert dependencies.tool_names_for(ToolCapability.EVIDENCE_READING) == frozenset({
         "read_internal_evidence"})
     assert dependencies.knowledge_tool_names() == frozenset({
-        "query_internal_knowledge", "read_internal_evidence"})
+        "search_knowledge_base", "search_document_knowledge", "read_internal_evidence"})
     asyncio.run(runtime.close())
 
 
@@ -588,11 +589,11 @@ def test_agent_dependencies_manage_an_immutable_capability_catalog() -> None:
         model_provider=lambda: object(),
         tools=[
             SimpleNamespace(name="search"),
-            SimpleNamespace(name="query_internal_knowledge"),
+            SimpleNamespace(name="search_knowledge_base"),
         ],
         tool_capabilities={
             "search": frozenset({ToolCapability.WEB_SEARCH}),
-            "query_internal_knowledge": frozenset(
+            "search_knowledge_base": frozenset(
                 {ToolCapability.KNOWLEDGE_RETRIEVAL}
             ),
         },
@@ -601,8 +602,8 @@ def test_agent_dependencies_manage_an_immutable_capability_catalog() -> None:
     active, active_names = dependencies.active_tools()
 
     assert isinstance(dependencies.tools, tuple)
-    assert [tool.name for tool in active] == ["search", "query_internal_knowledge"]
-    assert active_names == frozenset({"search", "query_internal_knowledge"})
+    assert [tool.name for tool in active] == ["search", "search_knowledge_base"]
+    assert active_names == frozenset({"search", "search_knowledge_base"})
     assert dependencies.tool_names_for(ToolCapability.WEB_SEARCH) == frozenset(
         {"search"}
     )

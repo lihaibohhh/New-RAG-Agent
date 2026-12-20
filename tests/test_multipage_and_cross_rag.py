@@ -55,12 +55,16 @@ def test_multipage_from_storage_through_transport_tool_and_memory():
     )
     decoded = retrieval_result_from_payload(retrieval_result_to_payload(result))
     assert decoded.chunks[0].source_pages == (34, 35)
-    tool_payload = _to_tool_payload(decoded)
+    tool_payload = _to_tool_payload(decoded, tool_name=NAME)
     assert "第 34—35 页" in tool_payload["data"]["results"][0]["content"]
     bounded = bound_tool_payload(json.dumps(tool_payload, ensure_ascii=False), 2000)
     assert decode_retrieval_outcome(bounded).evidence[0].source_pages == (34, 35)
     projected = project_tool_content(bounded, 700)
-    assert decode_retrieval_outcome(projected).evidence[0].source_pages == (34, 35)
+    # 模型视图用正文来源前缀承载页码，结构化溯源仍保留在原结果与账本中。
+    projected_content = json.loads(projected)["data"]["results"][0]["content"]
+    assert projected_content.startswith("[来源：report.pdf 第34、35页]")
+    assert "跨页事实" in projected_content
+    assert decode_retrieval_outcome(bounded).evidence[0].source_pages == (34, 35)
     message = ToolMessage(name=NAME, tool_call_id="call", content=bounded)
     visible, _ = merge_visible_evidence(
         [], [message], retrieval_tool_names=frozenset({NAME})
@@ -80,7 +84,8 @@ def test_multipage_from_storage_through_transport_tool_and_memory():
     context = build_finalization_context(
         state, config, system_prompt="system", directive=None
     )
-    assert '"source_pages":[34,35]' in str(context.as_list())
+    assert "[来源：report.pdf 第34、35页]" in str(context.as_list())
+    assert state.turn_evidence[0]["source_pages"] == [34, 35]
 
 
 def test_noncontiguous_page_label_does_not_invent_missing_page():
@@ -96,7 +101,7 @@ def test_noncontiguous_page_label_does_not_invent_missing_page():
             ),
         ),
     )
-    assert "第 34、36 页" in _to_tool_payload(result)["data"]["results"][0]["content"]
+    assert "第 34、36 页" in _to_tool_payload(result, tool_name=NAME)["data"]["results"][0]["content"]
     old = retrieval_result_from_payload(
         {"query": "q", "chunks": [{"chunk_id": "old", "source_page": 3}]}
     )
@@ -277,9 +282,10 @@ async def test_cross_rag_dedup_never_changes_checkpoint_topk(tool_batches):
                     for line in m.content.splitlines()
                     if line.startswith('{"kind":')
                 ]
-                assert [
-                    r["chunk_id"] for r in records if r["kind"] == "knowledge_retrieval"
-                ].count("A") == 1
+                evidence = [r for r in records if r["kind"] == "knowledge_retrieval"]
+                assert sum(r["excerpt"].count("命中-A") for r in evidence) == 1
+                assert any("[来源：report.pdf 第1页]" in r["excerpt"] for r in evidence)
+                assert all("chunk_id" not in r for r in evidence)
             return AIMessage(content="完成")
 
     deps = dependencies(reader, Model(), (tool,), max_tool_batches=tool_batches)

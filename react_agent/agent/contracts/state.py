@@ -31,7 +31,7 @@ from typing_extensions import Annotated
 class InputState:
     """外部输入到图里的“最小状态”。
 
-    目前仅暴露 messages。messages 会在整个 ReAct 循环中不断累积，典型序列为：
+    暴露 messages 和调用方显式指定的本轮 retrieval_scope。消息在整个 ReAct 循环中不断累积，典型序列为：
       1) HumanMessage：用户输入
       2) AIMessage：模型规划（可能带 tool_calls）
       3) ToolMessage：工具返回（或错误）
@@ -47,6 +47,8 @@ class InputState:
     messages: Annotated[Sequence[AnyMessage], add_messages] = field(
         default_factory=list
     )
+    retrieval_scope: Optional[Dict[str, Any]] = None
+    """调用方显式指定的本轮文档范围；新轮次由调用方重新提供，不从自然语言猜测。"""
 
 
 # -----------------------------

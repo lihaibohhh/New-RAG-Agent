@@ -35,14 +35,14 @@ from react_agent.agent.workflow.nodes import (
     prepare_turn,
 )
 from knowledge.contracts import RetrievedChunk, RetrievalResult
-from agent_tools.rag import create_rag_tool
+from agent_tools.rag import create_search_tools
 from react_agent.agent.workflow.graph import build_base_graph
 from agent_tools.contracts.results import tool_success
 
 
-RETRIEVAL_TOOL_NAMES = frozenset({"query_internal_knowledge"})
+RETRIEVAL_TOOL_NAMES = frozenset({"search_knowledge_base"})
 RAG_CAPABILITIES = {
-    "query_internal_knowledge": frozenset({ToolCapability.KNOWLEDGE_RETRIEVAL})
+    "search_knowledge_base": frozenset({ToolCapability.KNOWLEDGE_RETRIEVAL})
 }
 
 
@@ -50,20 +50,20 @@ def _retrieval_dependencies() -> AgentDependencies:
     return AgentDependencies(
         config=AgentContext(),
         model_provider=lambda: object(),
-        tools=(SimpleNamespace(name="query_internal_knowledge"),),
+        tools=(SimpleNamespace(name="search_knowledge_base"),),
         tool_capabilities=RAG_CAPABILITIES,
     )
 
 
 def _rag_message(query: str, call_id: str, items: list[dict]) -> ToolMessage:
     payload = tool_success(
-        tool_name="query_internal_knowledge",
+        tool_name="search_knowledge_base",
         query=query,
         data={"results": items, "has_relevant_content": bool(items)},
         meta={"has_relevant_content": bool(items)},
     )
     return ToolMessage(
-        name="query_internal_knowledge",
+        name="search_knowledge_base",
         tool_call_id=call_id,
         content=bound_tool_payload(json.dumps(payload, ensure_ascii=False), 600),
     )
@@ -126,14 +126,14 @@ def test_completed_turn_memory_keeps_bounded_rag_and_web_excerpts() -> None:
         for index in range(3)
     ]
     rag_payload = tool_success(
-        tool_name="query_internal_knowledge",
+        tool_name="search_knowledge_base",
         query="资本开支",
         data={"results": rag_items, "has_relevant_content": True},
         meta={"has_relevant_content": True},
     )
     rag_message = ToolMessage(
         id="message-rag-call",
-        name="query_internal_knowledge",
+        name="search_knowledge_base",
         tool_call_id="rag-call",
         content=json.dumps(rag_payload, ensure_ascii=False),
     )
@@ -145,7 +145,7 @@ def test_completed_turn_memory_keeps_bounded_rag_and_web_excerpts() -> None:
             tool_calls=[
                 {
                     "id": "rag-call",
-                    "name": "query_internal_knowledge",
+                    "name": "search_knowledge_base",
                     "args": {"query": "资本开支"},
                 }
             ],
@@ -430,7 +430,7 @@ def test_historical_sources_remain_visible_after_rag_turn_is_trimmed() -> None:
             tool_calls=[
                 {
                     "id": "rag-call",
-                    "name": "query_internal_knowledge",
+                    "name": "search_knowledge_base",
                     "args": {"query": "全球锂矿储量"},
                 }
             ],
@@ -503,7 +503,7 @@ async def test_finalizer_receives_evidence_without_tool_protocol_history() -> No
                 tool_calls=[
                     {
                         "id": "call-1",
-                        "name": "query_internal_knowledge",
+                        "name": "search_knowledge_base",
                         "args": {},
                     }
                 ],
@@ -553,7 +553,7 @@ async def test_graph_merges_two_rag_batches_before_finalization() -> None:
                 tool_calls=[
                     {
                         "id": f"call-{self.calls}",
-                        "name": "query_internal_knowledge",
+                        "name": "search_knowledge_base",
                         "args": {"query": f"query-{self.calls}"},
                     }
                 ],
@@ -571,11 +571,11 @@ async def test_graph_merges_two_rag_batches_before_finalization() -> None:
             self.final_input = messages
             return AIMessage(content="已汇总。")
 
-    def query_internal_knowledge(query: str) -> str:
+    def search_knowledge_base(query: str) -> str:
         number = query.rsplit("-", 1)[-1]
         return json.dumps(
             tool_success(
-                tool_name="query_internal_knowledge",
+                tool_name="search_knowledge_base",
                 query=query,
                 data={
                     "results": [
@@ -601,8 +601,8 @@ async def test_graph_merges_two_rag_batches_before_finalization() -> None:
         enable_history_truncation=False,
     )
     tool = StructuredTool.from_function(
-        func=query_internal_knowledge,
-        name="query_internal_knowledge",
+        func=search_knowledge_base,
+        name="search_knowledge_base",
         description="测试 RAG",
     )
     dependencies = AgentDependencies(
@@ -663,7 +663,7 @@ async def test_evidence_does_not_leak_into_next_checkpointed_turn() -> None:
                 tool_calls=[
                     {
                         "id": "call-1",
-                        "name": "query_internal_knowledge",
+                        "name": "search_knowledge_base",
                         "args": {"query": "first"},
                     }
                 ],
@@ -679,10 +679,10 @@ async def test_evidence_does_not_leak_into_next_checkpointed_turn() -> None:
         async def ainvoke(self, messages, config=None):
             return AIMessage(content="第一轮答案")
 
-    def query_internal_knowledge(query: str) -> str:
+    def search_knowledge_base(query: str) -> str:
         return json.dumps(
             tool_success(
-                tool_name="query_internal_knowledge",
+                tool_name="search_knowledge_base",
                 query=query,
                 data={
                     "results": [
@@ -707,8 +707,8 @@ async def test_evidence_does_not_leak_into_next_checkpointed_turn() -> None:
         enable_history_truncation=False,
     )
     tool = StructuredTool.from_function(
-        func=query_internal_knowledge,
-        name="query_internal_knowledge",
+        func=search_knowledge_base,
+        name="search_knowledge_base",
         description="测试 RAG",
     )
     dependencies = AgentDependencies(
@@ -743,7 +743,7 @@ async def test_evidence_does_not_leak_into_next_checkpointed_turn() -> None:
 @pytest.mark.asyncio
 async def test_payload_overflow_is_terminal_error_not_rag_miss() -> None:
     payload = tool_success(
-        tool_name="query_internal_knowledge",
+        tool_name="search_knowledge_base",
         query="query",
         data={
             "results": [
@@ -759,7 +759,7 @@ async def test_payload_overflow_is_terminal_error_not_rag_miss() -> None:
     )
     bounded = bound_tool_payload(json.dumps(payload), 100)
     message = ToolMessage(
-        name="query_internal_knowledge", tool_call_id="call-1", content=bounded
+        name="search_knowledge_base", tool_call_id="call-1", content=bounded
     )
 
     batch = parse_tool_batch(
@@ -796,7 +796,7 @@ async def test_real_rag_tool_result_is_json_visible_to_ledger() -> None:
                 ),
             )
 
-    tool = create_rag_tool(
+    tool, _ = create_search_tools(
         retrieval_service=FakeRetrievalService(),
         max_retries=0,
         timeout=5,
@@ -805,13 +805,13 @@ async def test_real_rag_tool_result_is_json_visible_to_ledger() -> None:
         {
             "type": "tool_call",
             "id": "call-1",
-            "name": "query_internal_knowledge",
+            "name": "search_knowledge_base",
             "args": {"query": "资本开支"},
         }
     )
     assert isinstance(result, ToolMessage)
     bounded = ToolMessage(
-        name="query_internal_knowledge",
+        name="search_knowledge_base",
         tool_call_id="call-1",
         content=bound_tool_payload(result.content, 600),
     )

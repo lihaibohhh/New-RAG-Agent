@@ -117,7 +117,7 @@ async def run(root, label="agent_run", selected=None, max_api_calls=36):
 
     from agent_tools.evidence import FigureQuestionReader, create_evidence_tool
     from agent_tools.config import FigureReaderConfig
-    from agent_tools.rag import create_rag_tool
+    from agent_tools.rag import create_search_tools
     from knowledge.client import HttpRagService
     from knowledge.server import create_app
     from knowledge.settings import KnowledgeServiceSettings
@@ -230,7 +230,7 @@ async def run(root, label="agent_run", selected=None, max_api_calls=36):
                         transport=CountedTransport(),
                     )
                     tools = (
-                        create_rag_tool(
+                        *create_search_tools(
                             retrieval_service=service, max_retries=0, timeout=60
                         ),
                         create_evidence_tool(
@@ -248,7 +248,8 @@ async def run(root, label="agent_run", selected=None, max_api_calls=36):
                         model_provider=lambda: model,
                         tools=tools,
                         tool_capabilities={
-                            t.name: frozenset({ToolCapability.KNOWLEDGE_RETRIEVAL})
+                            t.name: frozenset({ToolCapability.EVIDENCE_READING})
+                            if t.name == "read_internal_evidence" else frozenset({ToolCapability.KNOWLEDGE_RETRIEVAL})
                             for t in tools
                         },
                         model_ref="deepseek/deepseek-flash",

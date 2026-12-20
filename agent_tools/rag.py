@@ -1,7 +1,6 @@
 """LangChain Tool 到统一 RAG 查询服务的薄适配层。"""
 from __future__ import annotations
 
-import asyncio
 from dataclasses import asdict
 from langchain_core.tools import tool
 
@@ -10,112 +9,54 @@ from knowledge.services import RagService
 from agent_tools.contracts.results import tool_error as _err
 from agent_tools.contracts.results import tool_success as _ok
 from agent_tools.contracts.retry import with_retry
-from agent_tools.contracts.table_evidence import table_evidence_item
 
 
-TOOL_NAME = "query_internal_knowledge"
-
-_DESCRIPTION = (
-    "【知识库范围】当前私有知识库收录行业研究报告、行业周报/月报、策略报告、"
-    "白皮书和政策解读。\n"
-    "【触发条件】用户询问行业规模、供需、价格与景气、产业链、竞争格局、政策、"
-    "技术趋势，或需要核对行业报告中的指标和图表证据时优先调用。\n"
-    "【不触发条件】通用概念解释、超出已入库行业范围，或用户明确要求互联网最新信息时不使用。\n"
-    "【输入】使用行业/市场 + 研究主题 + 时间范围等精炼关键词。\n"
-    "【输出】data.results 返回正文、来源文档、页码和 chunk_id；"
-    "has_relevant_content=False 时禁止根据知识库编造答案；任何结论都只能依据实际可见证据。"
-    "\n【读表】已有表格证据提示时，传table_chunk_id及table_block_id读取父表，"
-    "row_start/row_end采用0起始右开区间；可按next_row_start继续读取。"
-    "部分行不能用于全表计数、筛选或排名，未知期间/单位不得猜测。"
-    "\n【限定范围】可传source_file或document_id及page_start/page_end，在指定文档和PDF物理页闭区间内双路召回。"
-    "默认允许同文档邻接上下文跨页；用户明确只依据指定页时传strict_pages=True。"
-    "指定位置直接读取请用read_internal_evidence(action=page)，不要用搜索代替全页读取。"
-)
+GLOBAL_SEARCH_NAME = "search_knowledge_base"
+SCOPED_SEARCH_NAME = "search_document_knowledge"
 
 
-def create_rag_tool(
-    *,
-    retrieval_service: RagService,
-    max_retries: int,
-    timeout: float,
-):
-    """创建只依赖已注入 RetrievalService 提供者的 Agent Tool。
+def create_search_tools(*, retrieval_service: RagService, max_retries: int, timeout: float):
+    """创建全库和限域搜索工具，复用同一检索服务。"""
+    async def search(query: str, scope: DocumentScope | None, name: str) -> dict:
+        if not query.strip():
+            return _err(tool_name=name, query=query, code="BAD_INPUT", message="检索词不能为空")
+        try:
+            result = await retrieval_service.search(
+                query.strip(), top_k=3, **({"scope": scope} if scope is not None else {}),
+            )
+        except KnowledgeValidationError as exc:
+            return _err(tool_name=name, query=query, code="BAD_INPUT", message=str(exc))
+        payload = _to_tool_payload(result, tool_name=name)
+        if scope is not None:
+            payload["meta"]["scope"] = asdict(scope)
+        return payload
 
-    Adapter 不再知道 RAG Runtime 的全局容器；服务选择、重试与超时
-    参数由顶层 Composition Root 在组装时确定。
-    """
+    @tool
+    @with_retry(tool_name=GLOBAL_SEARCH_NAME, max_retries=max_retries, timeout=timeout,
+                retry_on=(ConnectionError, OSError), retry_timeouts=False)
+    async def search_knowledge_base(query: str) -> dict:
+        """全库语义搜索，用于开放主题或发现报告。只接受检索词；已有明确目标报告时使用search_document_knowledge。仅搜索，不读取父表或原图。"""
+        return await search(query, None, GLOBAL_SEARCH_NAME)
 
-    @tool(description=_DESCRIPTION)
-    @with_retry(
-        tool_name=TOOL_NAME,
-        max_retries=max_retries,
-        timeout=timeout,
-        # 模型计算超时后底层线程不能被安全终止，禁止立即重复提交计算。
-        retry_on=(ConnectionError, OSError),
-        retry_timeouts=False,
-    )
-    async def query_internal_knowledge(
-        query: str = "", table_chunk_id: str | None = None,
-        table_block_id: str | None = None, row_start: int = 0,
-        row_end: int | None = None,
-        source_file: str | None = None, document_id: str | None = None,
+    @tool
+    @with_retry(tool_name=SCOPED_SEARCH_NAME, max_retries=max_retries, timeout=timeout,
+                retry_on=(ConnectionError, OSError), retry_timeouts=False)
+    async def search_document_knowledge(
+        query: str, source_file: str | None = None, document_id: str | None = None,
         page_start: int | None = None, page_end: int | None = None,
         strict_pages: bool = False,
     ) -> dict:
-        """调用已注入的 RagService，并转换为 Tool 返回结构。"""
-        q = (query or "").strip()
-        if not q and table_chunk_id is None:
-            return _err(
-                tool_name=TOOL_NAME,
-                query=q,
-                code="BAD_INPUT",
-                message="检索词不能为空",
-            )
-
+        """限定文档的语义搜索。必须传source_file或document_id，或继承调用方指定的本轮范围。可传PDF物理页闭区间；只依据指定页时strict_pages=True。无匹配返回空结果，绝不自动扩大到全库。定向读页、读表、读图使用read_internal_evidence。"""
         try:
-            scope = None
-            if any(value is not None for value in (source_file, document_id, page_start, page_end)) or strict_pages:
-                scope = DocumentScope(document_id, source_file, page_start, page_end, strict_pages)
-            if table_chunk_id is not None:
-                if scope is not None:
-                    raise KnowledgeValidationError("兼容读表不能同时指定搜索范围；请使用read_internal_evidence")
-                items = await retrieval_service.read_table_evidence(
-                    table_chunk_id, table_block_id=table_block_id,
-                    row_start=row_start, row_end=row_end, max_chars=2000,
-                )
-                return _ok(
-                    tool_name=TOOL_NAME, query=q,
-                    data={"results": [{**table_evidence_item(i), "role": "anchor"} for i in items],
-                          "has_relevant_content": bool(items)},
-                    meta={"result_kind": "knowledge_retrieval", "stage": "table_read",
-                          "has_relevant_content": bool(items), "retrieved_count": len(items)},
-                )
-            result = await retrieval_service.search(q, top_k=3, **({"scope": scope} if scope else {}))
-            payload = _to_tool_payload(result)
-            if scope is not None:
-                payload["meta"]["scope"] = asdict(scope)
-            return payload
+            scope = DocumentScope(document_id, source_file, page_start, page_end, strict_pages)
         except KnowledgeValidationError as exc:
-            return _err(
-                tool_name=TOOL_NAME,
-                query=q,
-                code="BAD_INPUT",
-                message=str(exc),
-            )
-        except (TimeoutError, asyncio.TimeoutError, ConnectionError, OSError):
-            raise
-        except Exception as exc:
-            return _err(
-                tool_name=TOOL_NAME,
-                query=q,
-                code="RAG_SEARCH_FAILED",
-                message=f"知识库检索失败: {type(exc).__name__}: {exc}",
-            )
+            return _err(tool_name=SCOPED_SEARCH_NAME, query=query, code="BAD_INPUT", message=str(exc))
+        return await search(query, scope, SCOPED_SEARCH_NAME)
 
-    return query_internal_knowledge
+    return search_knowledge_base, search_document_knowledge
 
 
-def _to_tool_payload(result: RetrievalResult) -> dict:
+def _to_tool_payload(result: RetrievalResult, *, tool_name: str) -> dict:
     results: list[dict] = []
     for chunk in result.chunks:
         item = chunk.to_dict()
@@ -134,7 +75,7 @@ def _to_tool_payload(result: RetrievalResult) -> dict:
 
     has_content = result.has_relevant_content
     return _ok(
-        tool_name=TOOL_NAME,
+        tool_name=tool_name,
         query=result.query,
         data={
             "results": results,
@@ -157,4 +98,4 @@ def _to_tool_payload(result: RetrievalResult) -> dict:
     )
 
 
-__all__ = ["create_rag_tool"]
+__all__ = ["create_search_tools"]

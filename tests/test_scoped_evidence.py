@@ -11,7 +11,7 @@ from asgi_lifespan import LifespanManager
 
 from agent_tools.config import FigureReaderConfig
 from agent_tools.evidence import FigureQuestionReader, create_evidence_tool
-from agent_tools.rag import create_rag_tool
+from agent_tools.rag import create_search_tools
 from knowledge.client import HttpRagService
 from knowledge.contracts import DocumentScope, KnowledgeDocument, KnowledgeValidationError
 from knowledge.ingestion.document_processing.contracts import BlockInfo, RelatedContext, SourceRegion, TextBlock
@@ -87,7 +87,7 @@ async def test_scoped_search_http_tool_and_empty_range(scoped_indexes):
     async with LifespanManager(app):
         client = HttpRagService(base_url="http://test", api_key="fake-key", transport=httpx.ASGITransport(app=app))
         try:
-            tool = create_rag_tool(retrieval_service=client, max_retries=0, timeout=5)
+            _, tool = create_search_tools(retrieval_service=client, max_retries=0, timeout=5)
             result = await tool.ainvoke({"query": "HBM4", "source_file": "fixture.pdf", "page_start": 8, "strict_pages": True})
             if isinstance(result, str):
                 result = json.loads(result)
@@ -190,7 +190,7 @@ async def test_soft_neighbors_can_cross_page_but_strict_neighbors_cannot():
 
 
 def test_scope_and_offset_participate_in_duplicate_detection():
-    base = {"name": "query_internal_knowledge", "args": {"query": "政策", "source_file": "a.pdf", "page_start": 1}}
+    base = {"name": "search_document_knowledge", "args": {"query": "政策", "source_file": "a.pdf", "page_start": 1}}
     other = {**base, "args": {**base["args"], "page_start": 2}}
     assert _normalized_query(base) != _normalized_query(other)
     read = {"name": "read_internal_evidence", "args": {"action": "page", "source_file": "a.pdf", "page_start": 1}}

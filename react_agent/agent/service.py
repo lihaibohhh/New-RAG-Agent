@@ -1,12 +1,14 @@
 """Agent 对话用例服务。"""
 
 from __future__ import annotations
+from dataclasses import asdict
 import logging
 from typing import Any, List
 from uuid import uuid4
 
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.errors import GraphRecursionError
+from knowledge.contracts import DocumentScope
 
 from react_agent.agent.config import AgentContext
 from react_agent.agent.contracts.dependencies import AgentDependencies
@@ -72,7 +74,7 @@ class AgentService:
         values = dict(getattr(snapshot, "values", None) or {})
         return extract_cumulative_snapshot(values)
 
-    async def invoke(self, messages: List[Any], thread_id: str):
+    async def invoke(self, messages: List[Any], thread_id: str, *, retrieval_scope: DocumentScope | None = None):
         """
         调用 agent
 
@@ -98,7 +100,7 @@ class AgentService:
 
         try:
             result = await self._graph.ainvoke(
-                {"messages": input_messages},
+                {"messages": input_messages, "retrieval_scope": asdict(retrieval_scope) if retrieval_scope is not None else None},
                 context=self._dependencies,
                 config=config,
             )
@@ -131,7 +133,7 @@ class AgentService:
 
         return result
 
-    async def stream_events(self, messages: List[Any], thread_id: str):
+    async def stream_events(self, messages: List[Any], thread_id: str, *, retrieval_scope: DocumentScope | None = None):
         """
         Token 级流式调用，使用 astream_events(version='v2')。
 
@@ -158,7 +160,7 @@ class AgentService:
         input_messages, _ = _prepare_input_messages(messages)
 
         async for event in self._graph.astream_events(
-            {"messages": input_messages},
+            {"messages": input_messages, "retrieval_scope": asdict(retrieval_scope) if retrieval_scope is not None else None},
             context=self._dependencies,
             config=config,
             version="v2",

@@ -14,10 +14,9 @@ def table_evidence_item(evidence: TableEvidence) -> dict:
     continuation = ""
     if evidence.next_row_start is not None:
         continuation = (
-            "\n继续读取可调用query_internal_knowledge，"
-            f"table_chunk_id={evidence.anchor_chunk_id!r}，"
-            f"table_block_id={evidence.table_block_id!r}，"
-            f"row_start={evidence.next_row_start}。"
+            "\n继续读取可调用read_internal_evidence，action='table'，"
+            f"anchor_chunk_id={evidence.anchor_chunk_id!r}，"
+            f"block_id={evidence.table_block_id!r}，row_start={evidence.next_row_start}。"
         )
     item.update(
         chunk_id=evidence.evidence_id, source=evidence.source_file,

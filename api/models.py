@@ -2,10 +2,14 @@ from __future__ import annotations
 from typing import List, Optional
 from pydantic import BaseModel, Field
 import uuid
+from knowledge.contracts import DocumentScope
 
 
 class ChatRequest(BaseModel):
     message: str = Field(..., description="用户输入的消息")
+    retrieval_scope: DocumentScope | None = Field(
+        default=None, description="调用方显式指定的本轮知识范围；每轮独立传入，不自动继承或从自然语言提取。",
+    )
     session_id: Optional[str] = Field(
         default=None,
         description="会话 ID。不传则自动生成新会话（UUID）。"

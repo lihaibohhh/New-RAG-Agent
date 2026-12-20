@@ -1,7 +1,11 @@
 # 系统架构说明
 
-本文说明 ReAct-RAG-Agent 的主要模块、依赖边界和运行链路。项目首页与最小启动方式见
+本文说明面向行业与市场研究的多模态 Agentic RAG 系统的模块、依赖边界和运行链路。项目首页与最小启动方式见
 [README](../README.md)。
+
+系统以文本表示进行混合检索，并按需读取原始表格和图像证据。Agent 在 ReAct 循环中选择搜索、
+证据读取及文件工具；主模型读图开启后，选定原图只在模型调用边界临时加载，不写入 Checkpoint。
+多模态能力覆盖文档处理与证据理解，当前不提供图像向量检索或以图搜图。
 
 ## 总体结构
 
@@ -43,8 +47,9 @@ Agent 图、会话 Checkpointer 或行业研究 Skill。Knowledge Service 是在
 | `react_agent/runtime/container.py` | 模型、工具、会话和共享资源的应用组合根 |
 | `agent_tools/` | 独立工具适配器、工具配置与共享结果协议，不反向依赖 Agent |
 
-Agent 不根据具体工具名制定策略。组合根将工具名称映射为知识检索、Web 搜索等稳定
-能力；`agent_tools/contracts/` 定义共享信封，`agent_tools/rag.py` 构造 RAG 结果，
+通用预算策略依据组合根映射的知识检索、证据读取、Web 搜索等稳定能力执行；显式范围守卫
+则按已声明的搜索和读取工具参数契约检查调用，未支持范围的知识工具不能绕过检查。
+`agent_tools/contracts/` 定义共享信封，`agent_tools/rag.py` 构造 RAG 结果，
 `react_agent/agent/tool_flow/` 解读并限幅检索正文。工具
 改名、来源字段兼容和原始 JSON 层级变化因此收口在 Runtime 与工具协议边界。
 
@@ -157,6 +162,67 @@ Query
 `RAG_MAX_CONTENT_CHARS`（默认截取前 800 字符，超出追加 `...`）限制，按 ID 读取则返回完整 Chunk。
 该前缀截取早于 Agent 工具限幅，不能仅凭工具 `meta.truncated=false` 推断原始 Chunk 已完整返回。
 
+### 文档范围搜索与定点读取
+
+主 Agent 提供两个语义搜索入口，底层复用同一个混合检索服务：
+
+- `search_knowledge_base(query)`：全库搜索，适合开放主题和发现报告。
+- `search_document_knowledge(query, ...)`：限定文档搜索，必须提供文档定位或由调用方显式指定本轮范围。
+- `read_internal_evidence(...)`：按位置或锚点读取页面、图表目录、表格行和原图，不做语义搜索。
+
+两种搜索共用 RAG 次数预算、去重与并发控制；证据读取仍受全局工具预算约束。
+旧 `create_rag_tool` / `query_internal_knowledge` 及其兼容读表参数已移除；已有调用方须迁移到上述三个入口。
+MCP 工具及 Knowledge HTTP 搜索协议保持兼容，不新增第二套检索实现。
+
+限定搜索可传 `source_file`（完整相对名称，或无歧义的文件名）/`document_id`，
+以及 `page_start`、`page_end`。页码为从 1 开始的 PDF 物理页闭区间；只传起始页表示单页。
+服务先解析候选 Chunk ID，再将同一集合传入 Chroma 与 FTS5，范围限制在两路 Top-K 之前生效。
+复用现有索引，不临时重建 BM25，也不重新计算向量；范围为空时不会退回全库。
+初版范围元数据采用只读查询，不迁移本地库；大语料可后续补充页索引。
+
+```python
+search_knowledge_base(query="房地产政策相关报告")
+search_document_knowledge(query="购房补贴", source_file="房地产开发/A.pdf", page_start=20, page_end=30)
+read_internal_evidence(action="page", source_file="房地产开发/A.pdf", page_start=23)
+read_internal_evidence(action="list", source_file="房地产开发/A.pdf", page_start=23)
+```
+
+默认允许按原有可靠的一跳关系补充同文档的跨页正文；`strict_pages=True` 排除跨范围 Chunk 并关闭该次结果的邻接扩展。
+用户明确要求只核对某页时使用严格模式。按位置读取支持连续最多 5 页，返回已保存的原始解析文字、表格及质量限制，
+不代表已看见图片，也不保证解析覆盖原页全部内容。`next_offset` 非空时保持返回的 `anchor_chunk_id`，按字符偏移继续调用 `action="page"`；
+图表用该锚点 `action="list"` 后按 `block_id` 定向读表或读图；已有准确 `block_id` 可直接读取。
+`action="table"` / `"figure"` 缺少 `block_id` 会返回参数错误，不再悄悄退化成目录查询。
+位置锚点只保存逻辑定位，服务端仍查库校验文档与页范围。
+
+聊天 API `/api/v1/chat/invoke` 与 `/api/v1/chat/stream` 支持可选 `retrieval_scope`：
+
+```json
+{
+  "message": "分析购房补贴",
+  "session_id": "research-session",
+  "retrieval_scope": {
+    "source_file": "房地产开发/A.pdf",
+    "page_start": 20,
+    "page_end": 30,
+    "strict_pages": true
+  }
+}
+```
+
+Python 调用可向 `AgentService.invoke/stream_events` 传 `retrieval_scope=DocumentScope(...)`。
+执行器在本轮所有知识工具调用前补齐缺省范围，允许缩小范围，拒绝扩大范围及调用全库入口；
+证据锚点核实文档与页码，失败返回 `SCOPE_VIOLATION` 或 `SCOPE_CHECK_FAILED`，不执行读取。
+有效参数记录到原工具调用消息中，保留去重和审计依据。范围按轮传入，下一轮未传则清空，避免旧范围误伤新任务。
+
+这版不从自然语言自动提取或跨轮推断范围。仅在消息中写报告名时，模型仍需选择限定入口并填写范围，
+不能据此声称有程序级保障。上述强制检查只覆盖显式指定范围后的知识工具执行；
+历史记忆、生成答案的引用校验和外网来源策略仍需后续独立治理，这不是权限控制机制。
+
+Knowledge HTTP 搜索接口 `POST /api/v1/retrieval/search` 接收可选 `scope` 对象，字段与上述范围相同；
+范围查询暂不使用全局查询缓存，避免不同范围互相命中。新增受鉴权保护的 `POST /api/v1/page-content`，
+接收 `anchor_chunk_id`、`offset`、`max_chars`，返回正文、目录、续读位置和解析限制。
+现有通用 `filters` 仍为兼容的候选后过滤，文档/页范围应使用 `scope`。
+
 ### 相邻正文补齐与查询接口
 
 PDF 建库从原始 Block 顺序生成 `sequence_index`、`adjacency_version=3`、
@@ -182,9 +248,11 @@ Agent 构造当前轮模型输入（含 Finalizer）时按 ID 临时回读；每
 同一步骤只自动补充与正文显式邻接的完整短表，最多2张、每张含来源最多1200字符，合计最多2400字符，由Knowledge服务读取原始证据而不是重新解析PDF。
 始终从头试读一次；结果部分截断、有续读位置或最终展示超限则跳过，不自动附加长表片段或继续读取。直接表格命中也不自动扩展父表。
 公共`TableEvidence`包含行范围、完整性、来源、解析诊断和续读位置；小表完整返回，长表保留完整行组后分页。
-受鉴权保护的`POST /api/v1/table-evidence`只允许读取指定命中对应的父表或相邻表，不允许任意路径读取。
-Agent通过现有RAG工具的读表参数继续读取，显式调用仍计入原有软/硬预算；相同范围拦截、不同范围可续读。
-此显式接口和长表证据保留为独立能力，不能与自动短表补充混为一项。当前阶段仅完善框架，指定文档/页码访问与复杂语义关联留待后续升级。
+受鉴权保护的`POST /api/v1/table-evidence`默认读取锚点对应的父表或相邻表，显式页内读取可按图表目录中的块ID定位；不允许任意路径读取。
+Agent通过`read_internal_evidence(action="table", ...)`继续读取；证据读取不占RAG搜索次数，
+仍受全局工具、模型轮次和工具批次预算约束，相同读取请求拦截、不同范围可续读。
+显式长表读取与自动短表补充是两项独立能力。指定文档/页码访问已接入搜索及证据工具，
+单位、期间与标题等复杂语义关联仍不能视作已自动核验。
 预算不足时表格正文整体省略并保留重读位置，避免把半行数字作为可见证据。
 
 缓存和 Checkpoint 工具消息保留各次原始 Top-K，仍可能含重复命中；邻居不写入工具消息或

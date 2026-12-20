@@ -28,9 +28,9 @@ def state_with_payload(payload):
     return State(messages=[
         HumanMessage(content="核对原表数值"),
         AIMessage(content="", tool_calls=[{
-            "id": "call-1", "name": "query_internal_knowledge", "args": {"query": "数值"},
+            "id": "call-1", "name": "search_knowledge_base", "args": {"query": "数值"},
         }]),
-        ToolMessage(name="query_internal_knowledge", tool_call_id="call-1",
+        ToolMessage(name="search_knowledge_base", tool_call_id="call-1",
                     content=json.dumps(payload, ensure_ascii=False)),
     ])
 
@@ -88,12 +88,12 @@ def test_finalizer_hides_locators_but_preserves_source_body_and_evidence_limits(
             "[来源：report.pdf 第23、24页；关联命中 anchor-internal]\n"
             "再次读取使用原始anchor_chunk_id='anchor-internal'；当前chunk_id是临时证据ID，不能用于查库。\n"
             "仅含行区间[2, 3)，共12行；不是全表，不得据此做全表计数或排名。\n"
-            "继续读取可调用query_internal_knowledge，table_chunk_id='anchor-internal'。\n"
+            "继续读取可调用read_internal_evidence，action='table'，anchor_chunk_id='anchor-internal'。\n"
             "原文内容：数量约4个；业务字段sha256也可能出现在文档正文。"
         ),
     }
     state = state_with_payload({
-        "ok": True, "tool": "query_internal_knowledge", "query": "核对数值",
+        "ok": True, "tool": "search_knowledge_base", "query": "核对数值",
         "data": {"results": [item], "has_relevant_content": True},
         "meta": {"result_kind": "knowledge_retrieval", "cache_hit": True},
     })
@@ -240,7 +240,7 @@ def test_model_input_has_one_inline_source_and_keeps_raw_retrieval_intact(prefix
             "source_pages": [3, 1, 3], "doc_type": "table", "uncertain": True,
             "content": prefix + "\n" + body if prefixed else body}
     state = state_with_payload({
-        "ok": True, "tool": "query_internal_knowledge", "query": "数值",
+        "ok": True, "tool": "search_knowledge_base", "query": "数值",
         "data": {"results": [item], "has_relevant_content": True},
         "meta": {"result_kind": "knowledge_retrieval"},
     })
@@ -269,7 +269,7 @@ def test_budget_never_sends_a_truncated_source_as_evidence(limit):
     source = "长报告名称" * 20 + ".pdf"
     prefix = f"[来源：{source} 第23页]"
     payload = {
-        "ok": True, "tool": "query_internal_knowledge", "query": "指标",
+        "ok": True, "tool": "search_knowledge_base", "query": "指标",
         "data": {"results": [{"chunk_id": "anchor", "source": source, "page": 23,
                               "content": prefix + "\n" + "实际证据内容" * 500}],
                  "has_relevant_content": True},
@@ -290,7 +290,7 @@ def test_budget_never_sends_a_truncated_source_as_evidence(limit):
 ])
 def test_source_without_body_is_omitted_from_agent_and_finalizer(content):
     state = state_with_payload({
-        "ok": True, "tool": "query_internal_knowledge", "query": "指标",
+        "ok": True, "tool": "search_knowledge_base", "query": "指标",
         "data": {"results": [{"chunk_id": "anchor", "source": "report.pdf", "page": 23,
                               "content": content}], "has_relevant_content": True},
         "meta": {"result_kind": "knowledge_retrieval"},

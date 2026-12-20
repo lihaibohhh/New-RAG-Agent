@@ -20,7 +20,7 @@ def _messages():
         AIMessage(
             id="m2",
             content="",
-            tool_calls=[{"id": "call-old", "name": "query_internal_knowledge", "args": {}}],
+            tool_calls=[{"id": "call-old", "name": "search_knowledge_base", "args": {}}],
         ),
         ToolMessage(
             id="m3",
@@ -58,7 +58,7 @@ def _messages():
         AIMessage(
             id="m14",
             content="",
-            tool_calls=[{"id": "call-now", "name": "query_internal_knowledge", "args": {}}],
+            tool_calls=[{"id": "call-now", "name": "search_knowledge_base", "args": {}}],
         ),
         ToolMessage(id="m15", tool_call_id="call-now", content="当前轮原始证据"),
     ]

@@ -24,7 +24,7 @@ from knowledge.server import create_app
 from knowledge.settings import KnowledgeServiceSettings
 
 
-NAME = "query_internal_knowledge"
+NAME = "search_knowledge_base"
 CAPABILITIES = {NAME: frozenset({ToolCapability.KNOWLEDGE_RETRIEVAL})}
 
 

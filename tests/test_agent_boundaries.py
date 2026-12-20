@@ -53,9 +53,9 @@ from agent_tools.contracts.retry import with_retry
 from react_agent.metering import extract_model_usage
 
 
-RETRIEVAL_TOOL_NAMES = frozenset({"query_internal_knowledge"})
+RETRIEVAL_TOOL_NAMES = frozenset({"search_knowledge_base"})
 RAG_CAPABILITIES = {
-    "query_internal_knowledge": frozenset({ToolCapability.KNOWLEDGE_RETRIEVAL})
+    "search_knowledge_base": frozenset({ToolCapability.KNOWLEDGE_RETRIEVAL})
 }
 
 
@@ -110,7 +110,7 @@ def test_tool_budgets_enforce_search_total_and_parallel_limits() -> None:
     assert blocked[0][1] == "SEARCH_CALL_BUDGET_EXHAUSTED"
 
     calls = [
-        {"id": f"rag-{index}", "name": "query_internal_knowledge", "args": {"query": str(index)}}
+        {"id": f"rag-{index}", "name": "search_knowledge_base", "args": {"query": str(index)}}
         for index in range(3)
     ] + [
         {"id": f"search-{index}", "name": "search", "args": {"query": str(index)}}
@@ -347,7 +347,7 @@ async def test_last_step_tool_call_retries_once_then_uses_protocol_fallback() ->
                 tool_calls=[
                     {
                         "id": "call-1",
-                        "name": "query_internal_knowledge",
+                        "name": "search_knowledge_base",
                         "args": {"query": "仍需检索"},
                     }
                 ],
@@ -813,7 +813,7 @@ async def test_business_budget_closes_tool_calls_before_finalizing(
                 tool_calls=[
                     {
                         "id": "budget-call-1",
-                        "name": "query_internal_knowledge",
+                        "name": "search_knowledge_base",
                         "args": {"query": "继续检索"},
                     }
                 ],
@@ -989,7 +989,7 @@ async def test_rag_miss_is_finalized_by_tool_free_model() -> None:
                 tool_calls=[
                     {
                         "id": "rag-miss-1",
-                        "name": "query_internal_knowledge",
+                        "name": "search_knowledge_base",
                         "args": {"query": "不存在的资料"},
                     }
                 ],
@@ -1006,10 +1006,10 @@ async def test_rag_miss_is_finalized_by_tool_free_model() -> None:
         async def ainvoke(self, _messages, config=None):
             return AIMessage(content="知识库没有提供足够证据，当前无法确认。")
 
-    def query_internal_knowledge(query: str) -> str:
+    def search_knowledge_base(query: str) -> str:
         return json.dumps(
             tool_success(
-                tool_name="query_internal_knowledge",
+                tool_name="search_knowledge_base",
                 query=query,
                 data={"results": []},
                 meta={"has_relevant_content": False},
@@ -1018,8 +1018,8 @@ async def test_rag_miss_is_finalized_by_tool_free_model() -> None:
         )
 
     rag_tool = StructuredTool.from_function(
-        func=query_internal_knowledge,
-        name="query_internal_knowledge",
+        func=search_knowledge_base,
+        name="search_knowledge_base",
         description="测试用知识库工具",
     )
     model = FinalizingModel()
@@ -1131,25 +1131,25 @@ def test_rag_call_policy_counts_attempts_and_successes_in_current_turn() -> None
     messages = [
         HumanMessage(content="上一轮"),
         ToolMessage(
-            name="query_internal_knowledge",
+            name="search_knowledge_base",
             tool_call_id="old",
             content=json.dumps(tool_success(tool_name="rag", query="old", data={})),
         ),
         HumanMessage(content="当前轮"),
         ToolMessage(
-            name="query_internal_knowledge",
+            name="search_knowledge_base",
             tool_call_id="failed",
             content=json.dumps(
                 tool_error(tool_name="rag", query="new", message="timeout")
             ),
         ),
         ToolMessage(
-            name="query_internal_knowledge",
+            name="search_knowledge_base",
             tool_call_id="success",
             content=json.dumps(tool_success(tool_name="rag", query="new", data={})),
         ),
         ToolMessage(
-            name="query_internal_knowledge",
+            name="search_knowledge_base",
             tool_call_id="blocked",
             content=json.dumps(
                 tool_error(
@@ -1189,7 +1189,7 @@ async def test_rag_call_budget_caps_batch_and_finalizes_with_protocol_closed() -
             calls = [
                 {
                     "id": f"call-{query}",
-                    "name": "query_internal_knowledge",
+                    "name": "search_knowledge_base",
                     "args": {"query": query},
                 }
                 for query in queries
@@ -1219,11 +1219,11 @@ async def test_rag_call_budget_caps_batch_and_finalizes_with_protocol_closed() -
     rag_calls: list[str] = []
     search_calls: list[str] = []
 
-    def query_internal_knowledge(query: str) -> str:
+    def search_knowledge_base(query: str) -> str:
         rag_calls.append(query)
         return json.dumps(
             tool_success(
-                tool_name="query_internal_knowledge",
+                tool_name="search_knowledge_base",
                 query=query,
                 data={
                     "results": [
@@ -1261,7 +1261,7 @@ async def test_rag_call_budget_caps_batch_and_finalizes_with_protocol_closed() -
         model_provider=lambda: model,
         tools=(
             StructuredTool.from_function(
-                query_internal_knowledge,
+                search_knowledge_base,
                 description="测试 RAG 工具",
             ),
             StructuredTool.from_function(search, description="测试搜索工具"),
@@ -1294,7 +1294,7 @@ async def test_rag_call_budget_caps_batch_and_finalizes_with_protocol_closed() -
     rag_messages = [
         message
         for message in tool_messages
-        if message.name == "query_internal_knowledge"
+        if message.name == "search_knowledge_base"
     ]
     assert {message.tool_call_id for message in rag_messages} == {
         "call-rag-1",
@@ -1325,7 +1325,7 @@ async def test_rag_call_budget_caps_batch_and_finalizes_with_protocol_closed() -
 
 def test_tool_payload_bounding_preserves_envelope_and_traceability() -> None:
     payload = tool_success(
-        tool_name="query_internal_knowledge",
+        tool_name="search_knowledge_base",
         query="query",
         data={
             "results": [
@@ -1351,7 +1351,7 @@ def test_tool_payload_bounding_preserves_envelope_and_traceability() -> None:
 
     assert len(encoded) <= 700
     assert bounded["ok"] is True
-    assert bounded["tool"] == "query_internal_knowledge"
+    assert bounded["tool"] == "search_knowledge_base"
     assert bounded["meta"]["truncated"] is True
     assert bounded["meta"]["total_results"] == 2
     assert bounded["meta"]["retrieval_hit"] is True
@@ -1367,7 +1367,7 @@ def test_tool_payload_bounding_preserves_envelope_and_traceability() -> None:
 
 def test_rag_payload_reports_budget_error_when_no_evidence_can_fit() -> None:
     payload = tool_success(
-        tool_name="query_internal_knowledge",
+        tool_name="search_knowledge_base",
         query="query",
         data={
             "results": [
@@ -1393,7 +1393,7 @@ def test_rag_payload_reports_budget_error_when_no_evidence_can_fit() -> None:
 
 def test_rag_payload_removes_duplicate_source_prefix_before_bounding() -> None:
     payload = tool_success(
-        tool_name="query_internal_knowledge",
+        tool_name="search_knowledge_base",
         query="query",
         data={
             "results": [
@@ -1415,7 +1415,7 @@ def test_rag_payload_removes_duplicate_source_prefix_before_bounding() -> None:
 
 def test_rag_payload_keeps_three_long_table_chunks_under_default_budget() -> None:
     payload = tool_success(
-        tool_name="query_internal_knowledge",
+        tool_name="search_knowledge_base",
         query="2026 年资本开支",
         data={
             "results": [
@@ -1580,7 +1580,7 @@ def test_agent_does_not_depend_on_outbound_adapter_implementations() -> None:
     assert violations == {}
 
 
-def test_react_agent_does_not_hardcode_concrete_retrieval_tool_name() -> None:
+def test_react_agent_does_not_reference_removed_retrieval_tool() -> None:
     project_root = Path(__file__).parent.parent
     package_root = project_root / "react_agent"
     violations = [

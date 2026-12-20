@@ -21,7 +21,7 @@ from agent_tools.documents.docx import create_docx_tool
 from agent_tools.documents.excel import create_excel_tool
 from agent_tools.documents.markdown import create_markdown_tool
 from agent_tools.evidence import FigureQuestionReader, create_evidence_tool
-from agent_tools.rag import create_rag_tool
+from agent_tools.rag import create_search_tools
 from knowledge.client import create_configured_rag_service
 from react_agent.agent.config import AgentContext
 from react_agent.agent.contracts.dependencies import AgentDependencies, ToolCapability
@@ -41,7 +41,7 @@ QUESTIONS = (
     '根据已核验的2023年约2个、2025年约4个端点，计算这两年间的年化复合增速（CAGR），并说明它是否代表每年实际增长相同。',
     '仅依据上述医疗白皮书，分析医疗智能体行业的两个应用场景和两个落地障碍，逐项注明页码，不需要展开其他维度。',
 )
-ALLOWED_TOOLS = frozenset({'query_internal_knowledge', 'read_internal_evidence'})
+ALLOWED_TOOLS = frozenset({'search_knowledge_base', 'search_document_knowledge', 'read_internal_evidence'})
 COUNTERS = ('prompt_tokens', 'completion_tokens', 'total_tokens',
             'llm_call_count', 'estimated_cost_cny')
 
@@ -62,7 +62,7 @@ def digest(text: str) -> str:
 
 def make_dependencies(config, rag):
     """通过公共工厂复用正式工具参数，不访问Runtime私有组合函数。"""
-    retrieval = create_rag_tool(retrieval_service=rag,
+    retrieval = create_search_tools(retrieval_service=rag,
                                max_retries=settings.tools.rag.max_retries,
                                timeout=settings.tools.rag.client_timeout)
     evidence = create_evidence_tool(retrieval_service=rag,
@@ -71,12 +71,14 @@ def make_dependencies(config, rag):
     output = settings.storage.OUTPUT_DIR
     tools = (create_excel_tool(output_dir=output, default_mode=settings.tools.excel.mode,
                                keep_backup=settings.tools.excel.keep_backup),
-             retrieval, evidence, create_docx_tool(output_dir=output),
+             *retrieval, evidence, create_docx_tool(output_dir=output),
              create_markdown_tool(output_dir=output))
     return AgentDependencies(
         config=config, tools=tools, model_provider=lambda: load_chat_model(settings.llm.model),
-        tool_capabilities={tool.name: frozenset({ToolCapability.KNOWLEDGE_RETRIEVAL})
-                           for tool in (retrieval, evidence)},
+        tool_capabilities={
+            **{tool.name: frozenset({ToolCapability.KNOWLEDGE_RETRIEVAL}) for tool in retrieval},
+            evidence.name: frozenset({ToolCapability.EVIDENCE_READING}),
+        },
         model_ref=settings.llm.model, cost_estimator=estimate_configured_model_cost,
         model_context_window_tokens=settings.llm.llm_context_window_tokens,
         reserved_completion_tokens=settings.llm.llm_max_tokens,

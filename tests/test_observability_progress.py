@@ -50,8 +50,8 @@ def test_model_stream_progress_requires_visible_content() -> None:
 @pytest.mark.parametrize(
     ("event_name", "expected"),
     [
-        ("on_tool_start", "正在查询内部知识库……"),
-        ("on_tool_end", "知识库查询完成，正在分析结果……"),
+        ("on_tool_start", "正在搜索全库报告……"),
+        ("on_tool_end", "全库搜索完成，正在分析结果……"),
     ],
 )
 def test_known_tool_progress_does_not_expose_payload(
@@ -61,7 +61,7 @@ def test_known_tool_progress_does_not_expose_payload(
     progress = progress_from_event(
         {
             "event": event_name,
-            "name": "query_internal_knowledge",
+            "name": "search_knowledge_base",
             "data": {"input": {"query": "private query"}},
         }
     )

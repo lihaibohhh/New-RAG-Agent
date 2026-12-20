@@ -10,8 +10,9 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import MemorySaver
 
 from agent_tools.contracts.table_evidence import table_evidence_item
-from agent_tools.contracts.results import decode_tool_result
-from agent_tools.rag import create_rag_tool
+from agent_tools.config import FigureReaderConfig
+from agent_tools.evidence import FigureQuestionReader, create_evidence_tool
+from agent_tools.rag import create_search_tools
 from knowledge.client import HttpRagService
 from knowledge.contracts import KnowledgeValidationError, RetrievalResult, RetrievedChunk
 from knowledge.foundation.chunk_store import SQLiteChunkStoreAdapter
@@ -179,7 +180,7 @@ async def test_invalid_read_ranges_fail(tmp_path, kwargs):
 
 @pytest.mark.asyncio
 async def test_authenticated_http_tool_and_transient_context_form_one_loop(tmp_path):
-    documents, chunks, _, reader = ingest(tmp_path, raw_document(80))
+    documents, chunks, _, reader = ingest(tmp_path, raw_document(160))
     anchor = documents[0].metadata.chunk_id
     services = FakeServices()
     services.rag.get_chunks_by_ids = chunks.get_chunks_by_ids
@@ -203,22 +204,27 @@ async def test_authenticated_http_tool_and_transient_context_form_one_loop(tmp_p
             payload = json.loads(expanded.messages[-1].content)
             assert not any(i.get("supplement_kind") == "table" for i in payload["data"]["results"])
             assert state.messages[-1].content == original
-            tool = create_rag_tool(retrieval_service=client, max_retries=0, timeout=10)
-            followup = await tool.ainvoke({"table_chunk_id": anchor, "table_block_id": "table", "row_start": 0})
-            followup = decode_tool_result(followup)
+            tool = create_evidence_tool(
+                retrieval_service=client, vision_reader=FigureQuestionReader(FigureReaderConfig()),
+            )
+            followup = await tool.ainvoke({
+                "action": "table", "anchor_chunk_id": anchor, "block_id": "table", "row_start": 0,
+            })
+            assert followup["ok"]
             next_table = followup["data"]["results"][0]
             assert next_table["content_truncated"] and next_table["next_row_start"] > 0
             cursor = next_table["next_row_start"]
             for _ in range(10):
                 if cursor is None:
                     break
-                followup = decode_tool_result(await tool.ainvoke({
-                    "table_chunk_id": anchor, "table_block_id": "table", "row_start": cursor,
-                }))
+                followup = await tool.ainvoke({
+                    "action": "table", "anchor_chunk_id": anchor, "block_id": "table", "row_start": cursor,
+                })
+                assert followup["ok"]
                 next_table = followup["data"]["results"][0]
                 assert next_table["row_start"] == cursor
                 cursor = next_table["next_row_start"]
-            assert cursor is None and "主体80" in next_table["content"]
+            assert cursor is None and "主体160" in next_table["content"]
         finally:
             await client.close()
 
@@ -385,16 +391,18 @@ async def test_same_table_is_supplemented_once_across_current_turn(tmp_path):
     assert len(tables) == 1
 
 
-def test_table_continuation_respects_duplicate_soft_and_hard_budgets():
+def test_table_continuation_keeps_duplicate_and_total_budgets_without_search_quota():
+    name = "read_internal_evidence"
+
     def call(start, identifier):
-        return {"name": NAME, "id": identifier, "args": {
-            "table_chunk_id": "anchor", "table_block_id": "table", "row_start": start,
+        return {"name": name, "id": identifier, "args": {
+            "action": "table", "anchor_chunk_id": "anchor", "block_id": "table", "row_start": start,
         }}
 
     previous = call(0, "previous")
     messages = [HumanMessage(content="读完整表"), AIMessage(content="", tool_calls=[previous]),
-                ToolMessage(name=NAME, tool_call_id="previous", content=json.dumps({
-                    "ok": True, "tool": NAME, "query": "", "data": {}, "meta": {},
+                ToolMessage(name=name, tool_call_id="previous", content=json.dumps({
+                    "ok": True, "tool": name, "query": "", "data": {}, "meta": {},
                 }))]
     values = dict(messages=messages, attempted_rag=3, attempted_search=0, attempted_total=3,
                   config=AgentContext(), retrieval_tool_names=frozenset({NAME}), search_tool_names=frozenset())
@@ -402,7 +410,11 @@ def test_table_continuation_respects_duplicate_soft_and_hard_budgets():
     assert [c["id"] for c in allowed] == ["next"]
     assert blocked[0][1] == "DUPLICATE_TOOL_QUERY"
     allowed, blocked = _apply_tool_call_budgets([call(10, "hard")], **{**values, "attempted_rag": 6})
-    assert not allowed and blocked[0][1] == "RAG_CALL_BUDGET_EXHAUSTED"
+    assert len(allowed) == 1 and not blocked
+    allowed, blocked = _apply_tool_call_budgets([call(10, "hard")], **{
+        **values, "attempted_total": values["config"].total_tool_call_limit,
+    })
+    assert not allowed and blocked[0][1] == "TOTAL_TOOL_CALL_BUDGET_EXHAUSTED"
 
 
 @pytest.mark.asyncio
@@ -419,7 +431,7 @@ async def test_model_sees_table_but_checkpoint_keeps_original_hits(tmp_path, bat
                 "行业情况与主要主体的财务数据见下表。", "report.pdf", 1, anchor, doc_type="text",
             ),))
 
-    tool = create_rag_tool(retrieval_service=Service(), max_retries=0, timeout=10)
+    tool, _ = create_search_tools(retrieval_service=Service(), max_retries=0, timeout=10)
 
     class Model:
         calls = 0

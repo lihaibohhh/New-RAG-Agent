@@ -210,7 +210,7 @@ def create_evidence_tool(
                     data={"results": [item], "has_relevant_content": bool(page.content),
                           "note": "仅为已保存的原始解析内容；images_not_loaded表示尚未查看图片，可用action=list定位后读图。按next_offset继续，保持同一锚点。"},
                     meta={"result_kind": "knowledge_retrieval", "scope": asdict(scope) if scope else {"strict_pages": strict_pages}})
-            if action == "list" or not block_id:
+            if action == "list":
                 items = await retrieval_service.list_page_evidence(anchor_chunk_id)
                 return tool_success(
                     tool_name=NAME,
@@ -225,6 +225,8 @@ def create_evidence_tool(
                         "scope": asdict(scope) if scope else None,
                     },
                 )
+            if not block_id:
+                raise KnowledgeValidationError("读取表格或原图必须提供block_id；先用action=list获取目录")
             if action == "table":
                 items = await retrieval_service.read_table_evidence(
                     anchor_chunk_id,

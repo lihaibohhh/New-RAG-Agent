@@ -156,7 +156,7 @@ async def test_service_marks_assistant_tool_calls_for_display_filtering() -> Non
                 tool_calls=[
                     {
                         "id": "call-1",
-                        "name": "query_internal_knowledge",
+                        "name": "search_knowledge_base",
                         "args": {"query": "测试"},
                     }
                 ],
@@ -236,7 +236,7 @@ async def test_session_route_projects_display_messages_before_pagination(
                 "tool_calls": [
                     {
                         "id": "call-1",
-                        "name": "query_internal_knowledge",
+                        "name": "search_knowledge_base",
                         "args": {"query": "测试"},
                     }
                 ],
