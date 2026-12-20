@@ -280,6 +280,9 @@ token | answer_commit | tool_call | tool_result | usage | done | error
 
 `token` 用于实时展示普通 Agent 输出；`answer_commit` 携带经过最终校验的完整回答，客户端应以覆盖方式应用，避免被丢弃的 finalizer 候选进入界面。
 
+`tool_result.ok` 同时识别工具结果中的 `ok=false` 和 `ToolMessage` 执行异常状态。
+`done.ttft_ms` 记录首次向客户端推送文本的耗时；没有增量文本时以 `answer_commit` 为准，最终提交不会覆盖已记录的首字时间。
+
 项目同时在 `api/client.py` 提供轻量异步客户端。`stream_text` 适合仅消费增量文本；
 需要与前端一致地覆盖最终回答、展示工具轨迹和用量时，应使用 `stream_events` 处理
 `answer_commit` 等事件：

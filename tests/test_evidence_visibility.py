@@ -10,6 +10,7 @@ import pytest
 
 from agent_tools.config import FigureReaderConfig
 from agent_tools.evidence import FigureQuestionReader, create_evidence_tool
+from knowledge.contracts import PageEvidence
 from react_agent.agent.context_management import (
     ContextBudget, EvidenceSnapshot, TurnMemory, build_finalization_context, build_model_context,
 )
@@ -44,13 +45,15 @@ async def test_active_model_can_read_catalog_target_without_seeing_fingerprints(
             "header_preview": "年份 | 数量", "quality_state": "uncertain",
             "sha256": "a" * 64,
         }]},
-        "meta": {"result_kind": "evidence_catalog", "timings": {"read": 2}},
+        "meta": {"result_kind": "evidence_catalog", "anchor_chunk_id": "anchor-1",
+                 "timings": {"read": 2}},
     }
     original = deepcopy(payload)
     state = state_with_payload(payload)
     context = build_model_context(state, config(), system_prompt="系统", directive=None)
     visible = json.loads(context.messages[-1].content)
     target = visible["data"]["items"][0]
+    assert visible["meta"]["anchor_chunk_id"] == "anchor-1"
     assert target["content"] == "[来源：report.pdf 第33页]"
     assert "source_pages" not in target and target["header_preview"] == "年份 | 数量"
     assert target["quality_state"] == "uncertain"
@@ -66,7 +69,7 @@ async def test_active_model_can_read_catalog_target_without_seeing_fingerprints(
         retrieval_service=SimpleNamespace(read_table_evidence=read),
         vision_reader=FigureQuestionReader(FigureReaderConfig()),
     )
-    result = await tool.ainvoke({"anchor_chunk_id": "anchor-1", "action": "table",
+    result = await tool.ainvoke({"anchor_chunk_id": visible["meta"]["anchor_chunk_id"], "action": "table",
                                 "block_id": target["block_id"], "row_query": "2025"})
     assert result["ok"] and reads[0][1]["table_block_id"] == "table-1"
     assert reads[0][1]["page_scope"] is True
@@ -113,12 +116,51 @@ def test_finalizer_catalog_keeps_evidence_boundary_without_read_instructions():
         "data": {"items": [{"block_id": "internal-block", "title": "运营平台数",
                             "source_file": "ERP.pdf", "source_pages": [33]}],
                  "note": "按准确图题和block_id继续读取。"},
-        "meta": {"result_kind": "evidence_catalog"},
+        "meta": {"result_kind": "evidence_catalog", "anchor_chunk_id": "internal-anchor"},
     })
     context = build_finalization_context(state, config(), system_prompt="系统", directive=None)
     rendered = context.messages[-1].content
     assert "internal-block" not in rendered and "继续读取" not in rendered
+    assert "internal-anchor" not in rendered
     assert "不是图表内容证据" in rendered and "ERP.pdf" in rendered
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("position", [
+    {"anchor_chunk_id": "unit-original"},
+    {"source_file": "report.pdf", "page_start": 33, "strict_pages": True},
+])
+async def test_catalog_model_view_can_continue_with_returned_anchor(position):
+    reads = []
+
+    async def catalog(anchor):
+        reads.append(anchor)
+        return (PageEvidence("table-1", "table", "report.pdf", (33,), "运营平台数"),)
+
+    async def table(anchor, **kwargs):
+        assert anchor == reads[0]
+        assert kwargs["table_block_id"] == "table-1"
+        return ()
+
+    tool = create_evidence_tool(
+        retrieval_service=SimpleNamespace(list_page_evidence=catalog, read_table_evidence=table),
+        vision_reader=FigureQuestionReader(FigureReaderConfig()),
+    )
+    payload = await tool.ainvoke({**position, "action": "list"})
+    assert payload["ok"]
+    original = deepcopy(payload)
+    context = build_model_context(state_with_payload(payload), config(),
+                                  system_prompt="系统", directive=None)
+    visible = json.loads(context.messages[-1].content)
+    result = await tool.ainvoke({
+        "anchor_chunk_id": visible["meta"]["anchor_chunk_id"],
+        "action": "table", "block_id": visible["data"]["items"][0]["block_id"],
+    })
+    assert result["ok"]
+    assert payload == original
+    final = build_finalization_context(state_with_payload(payload), config(),
+                                       system_prompt="系统", directive=None)
+    assert reads[0] not in str(final.messages[-1].content)
 
 
 @pytest.mark.parametrize("question,enabled,has_catalog", [

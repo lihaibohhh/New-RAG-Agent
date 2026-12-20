@@ -21,7 +21,7 @@ from typing import AsyncGenerator, Mapping, Sequence
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.errors import GraphRecursionError
 
 from api.dependencies import get_agent
@@ -120,16 +120,16 @@ def _map_event(ev: dict, state: dict, agent: AgentService, start: float) -> str 
 
     elif name == "on_tool_end":
         out = data.get("output", "")
-        # 工具返回 _ok/_err 结构时取 ok 字段，否则默认成功
-        ok = True
-        if isinstance(out, dict):
-            ok = bool(out.get("ok", True))
-        elif isinstance(out, str):
+        # ToolNode 返回 ToolMessage；协议失败与工具执行异常均须展示为失败。
+        ok = not isinstance(out, ToolMessage) or out.status != "error"
+        payload = out.content if isinstance(out, ToolMessage) else out
+        if isinstance(payload, str):
             try:
-                parsed = json.loads(out)
-                ok = bool(parsed.get("ok", True))
-            except Exception:
+                payload = json.loads(payload)
+            except ValueError:
                 pass
+        if isinstance(payload, Mapping):
+            ok = ok and bool(payload.get("ok", True))
         return _sse(
             "tool_result",
             {
@@ -196,9 +196,10 @@ def _map_event(ev: dict, state: dict, agent: AgentService, start: float) -> str 
                     and content.strip()
                     and not extract_tool_call_ids(message)
                 ):
-                    state["ttft_ms"] = round(
-                        (time.perf_counter() - start) * 1000
-                    )
+                    if state["ttft_ms"] is None:
+                        state["ttft_ms"] = round(
+                            (time.perf_counter() - start) * 1000
+                        )
                     return _sse("answer_commit", {"content": content})
 
     return None

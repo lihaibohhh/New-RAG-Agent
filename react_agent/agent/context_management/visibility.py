@@ -115,7 +115,8 @@ def tool_payload_view(payload: dict[str, Any], *, include_locators: bool = True)
             result["meta"] = {key: value for key, value in meta.items()
                               if key not in _DIAGNOSTIC_META}
         return result
-    result["meta"] = {key: value for key, value in meta.items() if key in _VISIBLE_META}
+    visible_meta = _VISIBLE_META | _LOCATORS if include_locators else _VISIBLE_META
+    result["meta"] = {key: value for key, value in meta.items() if key in visible_meta}
     if not include_locators and isinstance(result["meta"].get("scope"), dict):
         result["meta"]["scope"] = {key: value for key, value in result["meta"]["scope"].items()
                                    if key != "document_id"}
