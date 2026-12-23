@@ -25,13 +25,14 @@
 - `knowledge/transport.py`：Knowledge HTTP 请求/响应 Schema 与领域对象 Codec 的中立唯一实现；不得依赖 FastAPI、httpx、Client、Server 或 RAG/Ingestion 内部类型。
 - `knowledge/server.py`：Knowledge Service ASGI 入口、服务端配置和环境组合根；请求/响应模型统一使用 `knowledge.transport`，且该进程是唯一允许打开本地知识库资源的在线进程，不得依赖 `react_agent`。
 - `agent_tools/`：独立管理 RAG、搜索、Excel、Word、Markdown 和 SQL 协议适配器及其配置模型；不得反向依赖 `react_agent`，Agent 实际工具集合和能力映射由 `react_agent/runtime/container.py` 组装。
-- `mcp_service/`：独立 MCP Server 协议适配器、进程生命周期和工具注册，只依赖 Knowledge 公共契约/客户端；不得依赖 `react_agent`。`mcp_service.main:main` 是正式命令入口，根目录 `mcp_rag_server.py` 仅作兼容转发。
+- `mcp_service/`：独立 MCP Server 协议适配器、进程生命周期和工具注册，只依赖 Knowledge 公共契约/客户端；不得依赖 `react_agent`。`mcp_service.main:main` 是正式命令入口，`entrypoints/mcp_rag_server.py` 仅作兼容转发。
 - `api/`：FastAPI 服务、鉴权、限流、指标、错误处理和版本化路由。
 - `tests/api/`：使用 FakeAgent 与 fakeredis 的离线 API 回归测试。
 - `tests/architecture/`：使用 Python AST 校验 Knowledge 模块的静态导入方向；新增或调整跨模块依赖时必须同步审查规则，不得通过删除规则或扩大通配允许范围掩盖越界依赖。
-- `scripts/streamlit_app.py`：Streamlit 应用入口，由 `scripts/` 目录统一管理，不是单元测试。
+- `entrypoints/streamlit_app.py`：Streamlit 应用入口，由 `entrypoints/` 目录统一管理，不是单元测试。
 - `eval/`：RAGAS 数据集生成与评测，可能访问真实模型、知识库和外部服务。
-- `scripts/`：Streamlit 应用入口、PDF 质检和财务数据抽取脚本。
+- `entrypoints/`：Streamlit、MCP、PDF 质检和财务数据抽取入口。
+- `tests/manual/`：需显式执行的探针与集成验收脚本，不属于普通离线回归。
 - `react_agent/configuration/config.yaml`、`react_agent/configuration/deepseek_pricing.yaml`：非敏感工具默认值与价格卡；根目录 `.env`：本地运行环境配置。
 
 ## 环境与命令约定
@@ -66,9 +67,10 @@
 - 修改 Agent 工具时，同时检查工具 schema、Runtime 工具注入、提示词/路由、错误返回和测试；不要仅新增实现文件而忘记组装。
 - RAG 结果必须尽量保留 `source_file`、`source_page`、`chunk_id` 等溯源元数据。调整检索、分块或缓存逻辑时，不得静默破坏引用链。
 - 不要在导入模块时加载大型 embedding/reranker、扫描语料或建立真实网络连接；重资源保持懒加载和进程内单例。
-- MCP 使用 stdio 协议：`stdout` 只能承载协议消息，日志必须写入 `stderr` 或日志文件。不要在 `mcp_rag_server.py` 启动阶段预热模型或执行真实查询。
+- MCP 使用 stdio 协议：`stdout` 只能承载协议消息，日志必须写入 `stderr` 或日志文件。不要在 `entrypoints/mcp_rag_server.py` 启动阶段预热模型或执行真实查询。
 - FastAPI 变更需保持现有契约：`/api/v1/*` 版本化路由、problem+json 错误体、`request_id`、鉴权豁免、限流/预算、SSE 事件顺序和断连取消行为。
 - 公共 API 或行为变化应同步更新 `README.md`、`.env.example` 或相应工程说明。
+- `docs/` 只维护架构、配置、部署、评测和设计取舍等长期指南；不要为每次修复、实验或验收新增阶段记录，运行结果保存在临时目录或明确指定的结果目录。
 
 ## 测试与验证
 
@@ -86,7 +88,7 @@ conda run -n new_agent python -m pytest tests/api -q
 注意事项：
 
 - 如果环境提示缺少 `pytest` 或其他依赖，先说明并按 `pyproject.toml` 安装，不要改用系统 Python 绕过。
-- `scripts/streamlit_app.py` 是 Streamlit UI 入口，不应由 pytest 导入或收集。
+- `entrypoints/streamlit_app.py` 是 Streamlit UI 入口，不应由 pytest 导入或收集。
 - `eval/run_eval.py`、真实 RAG 查询、MCP Inspector、Streamlit 和服务启动都属于集成/手工验证，可能耗时、访问外部服务或产生费用；仅在任务需要且配置齐备时运行，并在结果中明确说明。
 - 修改 Python 代码后，至少对改动文件做语法检查；可使用：
 
@@ -107,10 +109,10 @@ conda run -n new_agent python -m pytest tests/api -q
 conda run -n new_agent python -m uvicorn api.main:app --host 0.0.0.0 --port 8000 --reload
 
 # Streamlit
-conda run -n new_agent python -m streamlit run scripts/streamlit_app.py
+conda run -n new_agent python -m streamlit run entrypoints/streamlit_app.py
 
 # MCP stdio Server
-conda run -n new_agent python mcp_rag_server.py
+conda run -n new_agent python -m entrypoints.mcp_rag_server
 
 # RAGAS 评测（仅在明确需要真实评测时）
 conda run -n new_agent python eval/run_eval.py

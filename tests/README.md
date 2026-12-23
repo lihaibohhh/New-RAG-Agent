@@ -1,11 +1,12 @@
-# 测试目录
+# 测试
 
-本目录保留当前实现的离线回归。测试采用假密钥、mock/fake 和临时目录，普通回归不依赖
-真实 LLM、Redis、PostgreSQL 或私有语料。Streamlit 和真实模型评测不是 pytest 入口。
+`test_*.py`、`api/` 和 `architecture/` 是离线回归，使用假密钥、mock/fake 与临时目录。
+`manual/` 收纳需显式执行的验收脚本；部分依赖真实 Knowledge、Docling、模型或私有材料，可能产生费用。
+`fixtures/` 保留被回归和验收消费的固定数据。
 
-## 执行
+## 离线验证
 
-在项目根目录使用 Conda 环境 `new_agent`，首次安装按 `pyproject.toml` 准备依赖：
+在项目根目录使用 Conda 环境 `new_agent`：
 
 ```powershell
 conda run -n new_agent python -m pip install -e . --group dev
@@ -14,31 +15,18 @@ conda run -n new_agent python -m pytest tests/api -q
 conda run -n new_agent python -m pytest tests -q
 ```
 
-先运行受影响模块的最小测试，再执行离线 API 回归；全量测试用于更广的变更或收集检查。
-真实知识库、模型与 RAGAS 验证按[评测指南](../docs/evaluation.md)另行执行。
+先运行受影响模块，再执行离线 API 回归。Streamlit 和手工验收不是 pytest 入口。
 
-## 覆盖范围
+## 手工验收
 
-| 范围 | 主要入口 |
-|---|---|
-| Agent API 回归 | `api/test_usage.py`：用量、最终回答提交、预算／步骤错误协议及流式取消；客户端行为见 `test_agent_api_client.py` |
-| 架构依赖方向 | `architecture/`、`test_*boundaries.py`、`test_runtime_composition.py` |
-| Agent 与上下文 | `test_agent_*.py`、`test_context_management.py`、`test_turn_memory_workflow.py`、`test_skills.py` |
-| 来源、邻接与证据 | `test_chunk_lookup_and_neighbors.py`、`test_multipage_and_cross_rag.py`、`test_neighbor_context_quality.py`、`test_*evidence*.py`、`test_main_model_images.py` |
-| 解析与质量 | `test_local_pdf_parser.py`、`test_docling_*.py`、`test_document_processing.py`、`test_structured_*.py`、`test_pdf_quality_gate.py`、`test_figure_*.py`、`test_table_*.py` |
-| 存储与检索 | `test_chunk_store_lifecycle.py`、`test_vector_chunk_storage.py`、`test_bm25_retriever.py`、`test_rag_*.py`、`test_semantic_cache_*.py`、`test_reranker_micro_batch.py` |
-| 评测与验收脚本 | `test_eval_*.py`、`test_pdf_stability_grading.py`、`test_v002_acceptance_helpers.py` |
+统一使用模块命令，避免直接运行嵌套文件导致项目导入失败：
 
-`fixtures/` 中的图表标注与冻结问题仍被生产规则回归和 `scripts/docling_validation/` 等
-显式验收脚本使用。脚本辅助函数的回归仍有价值，不能因名称带 probe、stability 或旧样本编号就删除。
+```powershell
+conda run -n new_agent python -m tests.manual.docling_validation.run_conversion --help
+conda run -n new_agent python -m tests.manual.accept_v002_retrieval --help
+conda run -n new_agent python -m tests.manual.compare_research_prompts --help
+```
 
-## 本次清理依据
-
-- 删除 7 个仅依赖已不存在的 `experiments.pdf_ingestion` 的文件：
-  `test_pdf_backend_compare.py`、`test_pdf_blind_probe.py`、`test_pdf_holdout.py`、
-  `test_pdf_ingestion_deep_probe.py`、`test_pdf_ingestion_probe.py`、
-  `test_pdf_semantic_probe.py`、`test_pdf_targeted_probe.py`。
-  它们在导入阶段即失败，验证对象是已移除实验代码。
-- 删除 `test_two.py`：仅定义静态问答列表，没有测试函数，也没有仓库内消费方。
-- 保留当前解析器、质量准入、来源追溯、协议、安全与存储回归，以及仍在使用的验收夹具。
-  没有通过跳过有效用例或放宽断言来消除失败。
+`docling_validation/` 验证解析、修复与证据读取；`accept_*.py` 验证图片、缓存和检索闭环；
+`probe_*.py` 做指定输入的对照。调用前检查参数、临时目录及外部依赖，普通离线回归不执行这些脚本。
+真实评测方法见[评测指南](../docs/evaluation.md)。

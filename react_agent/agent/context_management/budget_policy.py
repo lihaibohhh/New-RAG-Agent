@@ -14,6 +14,7 @@ from react_agent.agent.context_management.contracts import (
     BudgetReport,
     ContextBudget,
     ContextBudgetExceeded,
+    HistoricalTurnReference,
 )
 from react_agent.agent.context_management.evidence import (
     attach_evidence_index,
@@ -26,6 +27,8 @@ from react_agent.agent.context_management.projection import (
     project_current_tool_messages,
     project_historical_turns,
     resolve_historical_turn_memories,
+    project_historical_references,
+    historical_reference_message,
 )
 from react_agent.agent.context_management.segmentation import (
     collapse_consecutive_humans,
@@ -41,6 +44,7 @@ class ContextSelection:
     messages: list[Any]
     historical_evidence_text: str
     historical_evidence_omitted_by_budget: int
+    historical_references: tuple[HistoricalTurnReference, ...]
     budget_report: BudgetReport | None
     completed_message_count: int
     current_turn_message_count: int
@@ -290,6 +294,19 @@ def select_context_messages(
             [*history, *list(original_segments.current)]
         )
 
+    def projected_references() -> tuple[HistoricalTurnReference, ...]:
+        return project_historical_references(
+            source_history, list(turn_memories or []), level_overrides=turn_levels,
+        )
+
+    def projected_history_tokens() -> int:
+        reference = historical_reference_message(
+            projected_references(), include_locators=include_locators,
+        )
+        return counter.count(projected_turn_history()) + (
+            counter.count([reference]) if reference is not None else 0
+        )
+
     if turn_memory_mode:
         selected = reproject_turn_history()
         if config.enable_history_truncation and config.max_history_tokens > 0:
@@ -303,7 +320,7 @@ def select_context_messages(
                 ):
                     break
                 selected = reproject_turn_history()
-            while counter.count(projected_turn_history()) > min(
+            while projected_history_tokens() > min(
                 history_rich_tokens, config.max_history_tokens
             ):
                 if not _advance_oldest_turn_level(
@@ -313,7 +330,7 @@ def select_context_messages(
                 ):
                     break
                 selected = reproject_turn_history()
-            while counter.count(projected_turn_history()) > config.max_history_tokens:
+            while projected_history_tokens() > config.max_history_tokens:
                 if not _advance_oldest_turn_level(
                     turn_levels,
                     summaries=turn_summaries,
@@ -325,7 +342,7 @@ def select_context_messages(
                 level != "L0" for level in turn_levels.values()
             )
             history_floor_exceeded = (
-                counter.count(projected_turn_history()) > config.max_history_tokens
+                projected_history_tokens() > config.max_history_tokens
             )
     elif config.enable_history_truncation and config.max_history_tokens > 0:
         source_tokens = counter.count(selected)
@@ -366,6 +383,7 @@ def select_context_messages(
         active_limit_tokens = budget.input_target_tokens
 
     while True:
+        historical_references = projected_references()
         historical_records = select_historical_evidence(
             conversation_evidence, selected
         )
@@ -387,11 +405,11 @@ def select_context_messages(
             break
 
         evidence_tokens = counter.count(projected) - counter.count(selected)
-        historical_evidence_tokens = (
-            counter.count([{"role": "assistant", "content": historical_evidence_text}])
-            if historical_evidence_text
-            else 0
+        reference = historical_reference_message(
+            historical_references, include_locators=include_locators,
+            legacy_text=historical_evidence_text,
         )
+        historical_evidence_tokens = counter.count([reference]) if reference is not None else 0
         budget_report = _budget_report(
             selected,
             projected,
@@ -536,6 +554,7 @@ def select_context_messages(
         messages=selected,
         historical_evidence_text=historical_evidence_text,
         historical_evidence_omitted_by_budget=historical_evidence_omitted_by_budget,
+        historical_references=historical_references,
         budget_report=budget_report,
         completed_message_count=len(original_segments.completed),
         current_turn_message_count=len(original_segments.current),

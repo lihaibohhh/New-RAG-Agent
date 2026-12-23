@@ -51,7 +51,7 @@ def create_mcp_server(*, rag_service: RagService) -> FastMCP:
     """
     创建 MCP Server 实例，并集中注册 MCP 工具。
 
-    mcp_rag_server.py 只负责薄启动、环境初始化和 stdio 运行；
+    entrypoints/mcp_rag_server.py 转发正式启动入口；
     具体工具注册统一在 mcp_service.app 中完成。
     """
     expose_admin_tools = _env_bool(ADMIN_TOOLS_ENV, default=False)

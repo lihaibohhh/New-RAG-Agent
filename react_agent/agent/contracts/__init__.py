@@ -2,6 +2,7 @@
 
 from react_agent.agent.contracts.dependencies import (
     AgentDependencies,
+    FigureEvidenceLoader,
     ModelProvider,
     ToolCapability,
 )
@@ -9,6 +10,7 @@ from react_agent.agent.contracts.state import InputState, State
 
 __all__ = [
     "AgentDependencies",
+    "FigureEvidenceLoader",
     "InputState",
     "ModelProvider",
     "State",

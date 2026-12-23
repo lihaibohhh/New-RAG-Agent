@@ -36,7 +36,7 @@ services:
       - -m
       - streamlit
       - run
-      - scripts/streamlit_app.py
+      - entrypoints/streamlit_app.py
       - --server.address=0.0.0.0
       - --server.headless=true
     volumes:
@@ -80,10 +80,10 @@ services:
         bind:
           create_host_path: false
 
-      # Streamlit 入口以及可通过 compose run 执行的开发与诊断脚本。
+      # 应用与维护入口。
       - type: bind
-        source: ./scripts
-        target: /app/scripts
+        source: ./entrypoints
+        target: /app/entrypoints
         read_only: true
         bind:
           create_host_path: false
@@ -96,10 +96,10 @@ services:
         bind:
           create_host_path: false
 
-      # MCP stdio 薄启动入口。
+      # 显式手工验收脚本。
       - type: bind
-        source: ./mcp_rag_server.py
-        target: /app/mcp_rag_server.py
+        source: ./tests
+        target: /app/tests
         read_only: true
         bind:
           create_host_path: false

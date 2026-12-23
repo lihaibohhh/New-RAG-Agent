@@ -90,7 +90,7 @@ async def _parse(input_pdf: Path, directory: Path, payload: dict, tokenizer_path
 
 
 def _check_figures(native: dict, cases: list[dict]) -> list[dict]:
-    from scripts.docling_validation.repairs import _area, _intersection
+    from tests.manual.docling_validation.repairs import _area, _intersection
 
     results = []
     for case in cases:

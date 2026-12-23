@@ -83,7 +83,7 @@ def make_dependencies(config, rag):
         model_context_window_tokens=settings.llm.llm_context_window_tokens,
         reserved_completion_tokens=settings.llm.llm_max_tokens,
         chunk_reader=rag.get_chunks_by_ids, table_reader=rag.read_table_evidence,
-        figure_reader=rag.read_figure_evidence,
+        load_figure_evidence=rag.read_figure_evidence,
     )
 
 

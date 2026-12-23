@@ -4,7 +4,7 @@
 
 图片Embedding与在线精排共用 `knowledge.foundation.retrieval_text`：有独立图题时精简重复图题、来源和共享章节包装行，
 完整正文及坐标仍保存于原证据；无独立图题则保留上下文主题。文本和表格不变。
-版本管理暂不调整，旧向量不自动刷新，接入及12图回归结果见[说明](../../docs/image-retrieval-text-integration-2026-12-17.md)。
+版本管理暂不调整，旧向量不自动刷新。
 
 图片默认采用 `INGESTION_IMAGE_STORAGE=deferred`：原图与上下文视图保存为 `PdfCropRef`，
 绑定源PDF的相对路径、SHA256、大小、原始物理页码和可见页面归一化坐标，不生成PNG文件。
@@ -39,9 +39,6 @@
   开启增强时额外保存 `figure_vision_selection` 的选中/复用ID与实际HTTP请求尝试数。
 
 阈值只用于控制成本，不能保证图片重要性判断或召回无损；主题不明的保留项应优先人工抽样。
-219项人工标签回归及两份新PDF的真实解析/图片回取结果见[v2验证](../../docs/figure-rules-v2-validation.md)。
-进一步收紧付费准入后的7图回归、3份完整PDF（23页）隔离建库与存储结果见[完整PDF验收](../../docs/visual-admission-fullpdf-validation-2026-12-17.md)。
-其中28个暂缓增强图块已逐图对照9个原页核查，无需新增视觉调用；详见[核查与回归](../../docs/figure-defer-review-2026-12-17.md)。
 `eager` 可恢复预生成模式；直接构造 `JsonDocumentStore` 的默认值保留兼容行为，正式Runtime显式注入模式。
 旧产物不会自动迁移或回收；恢复被暂停的全量建库前，应先明确是否需要重新解析已登记文件。
 本轮只接入正常建库链路，未新增独立视觉补跑入口。已有登记只比较文件MD5，改变筛选策略或视觉开关不会触发重新解析。
@@ -53,7 +50,6 @@
 同图请求合并只覆盖当前Knowledge服务进程，符合本项目单进程拥有本地知识库的部署方式。
 图片缓存不是持久化证据，源PDF及其版本必须长期保留。首版每次回取仍计算源文件SHA256，
 因此热缓存避免渲染但仍有源文件顺序读取成本；如后续采用不可变文件存储，可再优化校验缓存。
-后续原PDF全链路、真实Redis、并排图边界和解释标记验收见[完整记录](../../docs/deferred-images-final-acceptance-2026-12-16.md)。
 
 ```text
 ingestion/
@@ -113,13 +109,12 @@ Knowledge /api/v1/ingestions
 - 默认 Compose 的 Docling 入口执行跨行匹配、列编号校正和图片父子候选处理，不补造跨度、数值或图题。图片子候选无法唯一对应最终图块时，撤回该页段的自定义拆图，从原PDF重做一次，采用Docling原生图块；表格修复继续生效。
 - 图片恢复只捕获明确的 `PictureAssociationError`，每次转换任务最多回退一次，沿用任务总时限。模型异常、超时、表格审计错误或回退转换不完整仍失败；不删除异常后沿用半修复文档。
 - 成功拆分继续保留 `selected_child_refs`；撤回时 `pictures` 为空，失败候选、页码、匹配数量保存在 `picture_fallback`，最终 `picture_strategy=docling_native_fallback`，统一解析层输出 `docling_picture_split_reverted` 诊断。原生图块不保证自动补全解析器漏识别的图片。
-- 本次真实失败页段及统一解析回放结果见[图片拆分撤回验证](../../docs/docling-picture-rollback-2026-12-16.md)。
 - 修复前后单元格及候选依据随原生响应保留；修复表格标为 `uncertain`，不会被当作已确认结构。
 - 图文关联保留原始文字 ID、关系及依据；阅读视图不覆盖原图，视觉摘要独立于 OCR，默认关闭。
 - Docling 失败不回填已失败的 Local 结果；文档级错误拒绝入库，块级错误隔离，写库状态及增量清单沿用现有一致性保护。
 - 转换进程只处理上传的临时 PDF，不打开 Chroma、SQLite 或正式证据库。知识资源仍由 Knowledge 主进程管理。
-- 转换子进程默认关闭 Torch 编译（`DOCLING_INFERENCE_COMPILE_TORCH_MODELS=false`），保留相同 OCR、表格、标题和修复模型；6 页分段及串行隔离方式保持不变。性能与内容对照见[解析性能验证](../../docs/docling-performance-2026-12-16.md)。
-- `scripts/docling_validation/` 只负责样本、对照和验收；`baseline` 仅用于实验，不是生产默认。
+- 转换子进程默认关闭 Torch 编译（`DOCLING_INFERENCE_COMPILE_TORCH_MODELS=false`），保留相同 OCR、表格、标题和修复模型；6 页分段及串行隔离方式保持不变。
+- `tests/manual/docling_validation/` 只负责样本、对照和验收；`baseline` 仅用于实验，不是生产默认。
 - 更新代码与部署不会自动重建已有索引。真实验证应使用独立临时语料、证据、Chroma、SQLite 和增量清单。
 
 ## 图表检索上下文与标题回取
@@ -144,18 +139,10 @@ Local 与 Docling 在统一处理层执行 `noise.annotate_noise`：明确作者
 
 声明区段按同页块顺序处理，遇业务标题、风险提示或图表边界停止；不按最后若干页整页删除。重复边缘文字要求固定位置、多页重复；普通数字、公司名、短文本和风险内容不按长度或词名直接删除。图表原生关联、题注、公司章节及图内文字优先保护，因此图像/表格区域重叠的作者栏可能残留。普通未关联小标题可与同页后续正文合并，原始 block ID 共同保留；图表标题继续保留独立入口与回取引用。
 
-噪声在图文关联与可选视觉增强前也会被标记，防止声明或联系字段被新关联为主题。纯噪声文档通过正式流水线返回 `skip_reason=noise_only`；被隔离的事实块不能借此被误报为正常跳过。没有新增模型、网络调用或配置开关。已有库需重新生成检索单元和索引才会生效，详见[轻量去噪验证](../../docs/ingestion-noise-validation-2026-12-16.md)。
-
-2026-12-16 实测：四份完整报告的真实解析产物重放后，单元从 1,100 条降至 1,043 条；143 个文本块带抑制依据，作者/联系标记文本由 16 条降至 2 条，声明/评级说明由 8 条降至 0 条；427 条原有数据行全部保留，真实本地 BGE 固定 15 题仍命中 15/15。另三份、35 页报告扩样的 20 项标注噪声抑制 17 项、9 项有效业务内容全部保留；姓名和图表保护区域仍有残留。相关离线回归 279 项通过。
+噪声在图文关联与可选视觉增强前也会被标记，防止声明或联系字段被新关联为主题。纯噪声文档通过正式流水线返回 `skip_reason=noise_only`；被隔离的事实块不能借此被误报为正常跳过。没有新增模型、网络调用或配置开关。已有库需重新生成检索单元和索引才会生效。
 
 ## 配置与验证
 
 使用根目录 `docker-compose.yml` 的 `ingestion` profile，不需要额外 Compose 文件。依赖和版本、API Key、超时及模型配置见根目录 `.env.example`、`docs/configuration.md` 和 `docs/deployment.md`。
 
 离线回归入口：`tests/test_docling_conversion.py`、`tests/test_docling_repairs.py`、`tests/test_docling_pdf_parser.py`、`tests/test_table_column_alignment.py`、`tests/test_figure_context.py`、`tests/test_figure_vision.py`、`tests/architecture/` 和 `tests/api/`。
-
-2026-12-15 收敛验证：相关建库、协议、Runtime、架构和完整离线 API 回归共 232 项通过。固定 Docling 镜像内用合成单页 PDF 完成离线真实转换，确认执行 `both` 修复并保留表格数值；其真实响应在 new_agent 中重放至完整建库流水线，临时 Chroma / SQLite 写入 4 条检索单元，BM25、向量 ID 回填、目标表格原值回读及重复建库跳过均通过。后续流程使用确定性假向量及字符计数器，只验证接线和存储，不代表真实 Embedding 的检索质量或图表修复准确率。未重建正式库、未调用外部视觉 API，也未重启现有业务服务。
-
-历史固定样本的修复前后对照范围见[评测摘要](../../docs/evaluation.md#历史实验摘要)。这些结果不代表当前正式库的状态，代码更新也不会自动重新建库。
-
-针对该轮缺口补齐主题上下文与唯一标题回取后，复用真实解析产物重建独立临时库：1,100 条单元，原先 427 条非表头数据行全部保留，最大 448 Token；同一 15 题原始 Top-3 为 14/15，标题回取后为 15/15，原有命中无回退。相关离线回归 251 项通过。没有重新执行 Docling 或覆盖正式库；已知跨度偏差与隔离表保留。实现、对照和验证边界见[图表上下文与标题回取](../../docs/ingestion-context-fix-2026-12-15.md)。

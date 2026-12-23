@@ -15,6 +15,7 @@ def is_real_human_message(message: Any) -> bool:
     return (
         isinstance(message, HumanMessage)
         and getattr(message, "name", None) not in SYSTEM_SENTINEL_NAMES
+        and getattr(message, "name", None) != "historical_reference"
     )
 
 
@@ -35,8 +36,9 @@ def segment_turn_blocks(messages: Sequence[Any]) -> tuple[tuple[Any, ...], ...]:
     blocks: list[tuple[Any, ...]] = []
     current: list[Any] = []
     for message in messages:
-        if is_real_human_message(message) and current and not is_real_human_message(
-            current[-1]
+        if is_real_human_message(message) and current and (
+            not is_real_human_message(current[-1])
+            or getattr(current[-1], "name", None) == "historical_question"
         ):
             blocks.append(tuple(current))
             current = []
@@ -78,6 +80,8 @@ def collapse_consecutive_humans(messages: list[Any]) -> list[Any]:
             isinstance(message, HumanMessage)
             and result
             and isinstance(result[-1], HumanMessage)
+            and getattr(message, "name", None) not in {"historical_question", "historical_reference"}
+            and getattr(result[-1], "name", None) not in {"historical_question", "historical_reference"}
         ):
             previous = result[-1]
             merged = (

@@ -167,6 +167,17 @@ class TurnMemory:
 
 
 @dataclass(frozen=True)
+class HistoricalTurnReference:
+    """本次请求选中的历史证据；与真实用户消息、历史答案分开预算。"""
+
+    turn_id: str
+    answer_status: str
+    evidence: tuple[EvidenceSnapshot, ...] = ()
+    evidence_omitted: bool = False
+    evidence_omitted_count: int = 0
+
+
+@dataclass(frozen=True)
 class TurnSegments:
     """已完成历史与当前用户轮次的消息切片。"""
 
@@ -298,6 +309,7 @@ __all__ = [
     "ContextBudgetExceeded",
     "ContextDiagnostics",
     "EvidenceSnapshot",
+    "HistoricalTurnReference",
     "ModelContext",
     "TurnMemory",
     "TurnSegments",

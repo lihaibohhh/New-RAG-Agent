@@ -468,11 +468,12 @@ def test_historical_sources_remain_visible_after_rag_turn_is_trimmed() -> None:
     historical = next(
         item
         for item in context.messages
-        if isinstance(item, dict)
-        and "历史 RAG 来源索引" in str(item.get("content"))
+        if isinstance(item, HumanMessage)
+        and item.name == "historical_reference"
+        and "历史 RAG 来源索引" in item.content
     )
-    assert "lithium.pdf" in historical["content"]
-    assert "lithium::2" in historical["content"]
+    assert "lithium.pdf" in historical.content
+    assert "lithium::2" in historical.content
     assert context.budget_report is not None
     assert context.budget_report.historical_evidence_tokens > 0
 

@@ -3,10 +3,10 @@ from copy import deepcopy
 
 import pytest
 
-from scripts.docling_validation.repairs import (
+from tests.manual.docling_validation.repairs import (
     picture_parent_decisions, restore_spanning_matches,
 )
-from scripts.docling_validation.run_conversion import _attach_picture_refs
+from tests.manual.docling_validation.run_conversion import _attach_picture_refs
 
 
 def matching_fixture():

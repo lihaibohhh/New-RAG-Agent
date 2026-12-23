@@ -204,9 +204,6 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --no-deps -
 WAL/SHM等侧文件；仅修改数据库主文件的权限不够。Windows挂载应检查宿主机ACL及继承，
 Linux宿主机则检查目录属主和运行用户是否匹配；只在确认Errno 13和具体目标后定向修复。
 
-2026-12-17本地恢复中，缺失 `chroma_db` 的旧挂载返回Errno 2，已有 `data/knowledge` 可写。
-补回目录并重建Knowledge服务容器后，三个目录均通过app用户的新建两级子目录、读写、
-文件替换及临时SQLite WAL提交检查，无需修改ACL或改用root运行服务。探针文件已清理。
 空库的存活检查可正常通过，但就绪检查仍可能返回503；需以返回的空库/未初始化状态判断，
 不能把它直接解释为权限失败。重新建库仍需显式发起请求。
 
@@ -234,7 +231,7 @@ conda run -n new_agent python -m uvicorn knowledge.server:app --host 127.0.0.1 -
 Streamlit：
 
 ```powershell
-conda run -n new_agent python -m streamlit run scripts/streamlit_app.py
+conda run -n new_agent python -m streamlit run entrypoints/streamlit_app.py
 ```
 
 FastAPI：
@@ -246,7 +243,7 @@ conda run -n new_agent python -m uvicorn api.main:app --host 0.0.0.0 --port 8000
 MCP stdio：
 
 ```powershell
-conda run -n new_agent python mcp_rag_server.py
+conda run -n new_agent python -m entrypoints.mcp_rag_server
 ```
 
 安装项目后也可以直接运行 `financial-rag-mcp`。
@@ -256,7 +253,7 @@ conda run -n new_agent python mcp_rag_server.py
 Inspector：
 
 ```powershell
-npx -y @modelcontextprotocol/inspector -- conda run -n new_agent python mcp_rag_server.py
+npx -y @modelcontextprotocol/inspector -- conda run -n new_agent python -m entrypoints.mcp_rag_server
 ```
 
 注册到 Codex：

@@ -3,7 +3,32 @@
 from __future__ import annotations
 
 from typing import Any
+import json
 import re
+
+
+def strip_historical_reference_suffix(text: str) -> str:
+    """只移除旧版应用证据包装组成的完整尾部；普通引用和JSON保持原样。"""
+    match = re.search(r"(?m)^【该历史轮次的工具证据（L[0-3]）：[^\n]*】\s*$", text)
+    if match is None:
+        return text
+    if not text[:match.start()].strip():
+        return text
+    found_record = False
+    for line in text[match.end():].splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if re.fullmatch(r"【该历史轮次另有.*工具证据未纳入模型记忆；不得据此断言其内容】", line):
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            return text
+        if not isinstance(record, dict) or record.get("kind") not in {"rag", "web_search", "other"} or not isinstance(record.get("exact_excerpt"), str):
+            return text
+        found_record = True
+    return text[:match.start()].rstrip() if found_record else text
 
 
 _LOCATORS = frozenset({

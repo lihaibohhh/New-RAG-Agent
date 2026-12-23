@@ -23,10 +23,10 @@ from knowledge.ingestion.document_processing.figure_context import figure_contex
 from knowledge.ingestion.infrastructure.parsing.tokenization import (
     TokenizerTokenCounter,
 )
-from scripts.docling_validation.stability_check import choose, normalized
+from tests.manual.docling_validation.stability_check import choose, normalized
 
 
-FIXTURES = Path(__file__).parents[2] / "tests" / "fixtures"
+FIXTURES = Path(__file__).parents[2] / "fixtures"
 
 
 def read(path: Path):

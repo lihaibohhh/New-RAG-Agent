@@ -19,7 +19,7 @@ _TRACING_ENV_NAMES = (
     "LANGCHAIN_TRACING",
     "LANGSMITH_TRACING",
 )
-_SOURCE_CHECKOUT_MARKERS = ("mcp_rag_server.py", "pyproject.toml")
+_SOURCE_CHECKOUT_MARKERS = ("entrypoints/mcp_rag_server.py", "pyproject.toml")
 _LOG_FORMAT = (
     "%(asctime)s - pid=%(process)d - %(name)s - "
     "%(levelname)s - %(message)s"

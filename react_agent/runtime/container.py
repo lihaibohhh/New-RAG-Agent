@@ -9,6 +9,7 @@ from typing import Any
 from react_agent.agent.config import AgentContext
 from react_agent.agent.contracts.dependencies import (
     AgentDependencies,
+    FigureEvidenceLoader,
     ToolCapability,
 )
 from react_agent.agent.workflow.graph import compile_agent_graph
@@ -95,9 +96,15 @@ def _compose_agent_dependencies(
         max_retries=settings.tools.rag.max_retries,
         timeout=settings.tools.rag.client_timeout,
     )
-    evidence_tool = create_evidence_tool(retrieval_service=rag_service,
-        vision_reader=FigureQuestionReader(settings.tools.figure_reader),
-        direct_images=settings.tools.figure_reader.mode == "main_model")
+    image_config = settings.tools.figure_reader
+    load_figure_evidence: FigureEvidenceLoader | None = None
+    if image_config.enabled and image_config.mode == "main_model":
+        load_figure_evidence = rag_service.read_figure_evidence
+    evidence_tool = create_evidence_tool(
+        retrieval_service=rag_service,
+        vision_reader=FigureQuestionReader(image_config),
+        direct_images=image_config.mode == "main_model",
+    )
     output_dir = settings.storage.OUTPUT_DIR
     excel_tool = create_excel_tool(
         output_dir=output_dir,
@@ -141,9 +148,7 @@ def _compose_agent_dependencies(
         reserved_completion_tokens=settings.llm.llm_max_tokens,
         chunk_reader=getattr(rag_service, "get_chunks_by_ids", None),
         table_reader=getattr(rag_service, "read_table_evidence", None),
-        figure_reader=(getattr(rag_service, "read_figure_evidence", None)
-                       if settings.tools.figure_reader.enabled
-                       and settings.tools.figure_reader.mode == "main_model" else None),
+        load_figure_evidence=load_figure_evidence,
     )
 
 

@@ -32,6 +32,8 @@ from react_agent.agent.context_management.evidence import (
 from react_agent.agent.context_management.projection import (
     project_current_tool_messages,
     project_historical_turns,
+    project_historical_references,
+    historical_reference_message,
     project_tool_content,
 )
 from react_agent.agent.tool_flow import (
@@ -185,13 +187,18 @@ def test_agent_and_finalizer_share_protocol_free_historical_turn_projection() ->
     assert isinstance(projected[0], HumanMessage)
     assert isinstance(projected[1], AIMessage)
     assert "历史最终回答" in projected[1].content
-    assert "历史网页证据原文" in projected[1].content
-    assert '"url":"https://example.com/history"' in projected[1].content
-    assert '"retrieved_at":"2026-11-24T02:00:00+00:00"' in projected[1].content
-    assert [message.content for message in agent_context.messages[1:3]] == [
-        message.content for message in finalizer_context.messages[1:3]
+    assert projected[1].content == "历史最终回答"
+    assert [message.content for message in agent_context.messages[2:4]] == [
+        message.content for message in finalizer_context.messages[2:4]
     ]
     for context in (agent_context, finalizer_context):
+        reference = context.messages[1]
+        assert isinstance(reference, HumanMessage)
+        assert reference.name == "historical_reference"
+        record = json.loads(reference.content)["turns"][0]["evidence"][0]
+        assert record["exact_excerpt"] == "历史网页证据原文"
+        assert record["url"] == "https://example.com/history"
+        assert record["retrieved_at"] == "2026-11-24T02:00:00+00:00"
         assert context.metadata["historical_projection"] == "turn_memory"
         assert context.diagnostics.historical_evidence_record_count == 1
         assert not any(isinstance(message, ToolMessage) for message in context.messages)
@@ -241,7 +248,13 @@ def test_historical_turn_projection_has_explicit_l0_l1_l2_l3_views() -> None:
             level_overrides={"history-human": level},
         )
         assert projected[0].content == "必须完整保留的历史问题"
-        rendered[level] = projected[1].content
+        reference = historical_reference_message(project_historical_references(
+            history, [memory.to_state()], level_overrides={"history-human": level},
+        ))
+        assert reference is not None
+        answers = [m.content for m in projected if isinstance(m, AIMessage)]
+        assert not any("exact_excerpt" in text for text in answers)
+        rendered[level] = "\n".join([*answers, reference.content])
 
     assert final_answer in rendered["L0"]
     assert "R" * 500 in rendered["L0"]
@@ -254,8 +267,8 @@ def test_historical_turn_projection_has_explicit_l0_l1_l2_l3_views() -> None:
     assert "W" * 20 not in rendered["L2"]
     assert final_answer not in rendered["L3"]
     assert memory.summary not in rendered["L3"]
-    assert "answer_omitted=true" in rendered["L3"]
-    assert "evidence_omitted=true" in rendered["L3"]
+    assert '"answer_status":"omitted"' in rendered["L3"]
+    assert '"evidence_omitted":true' in rendered["L3"]
 
 
 def test_budget_degrades_oldest_turn_one_level_at_a_time_without_dropping_question() -> None:
@@ -311,7 +324,10 @@ def test_budget_degrades_oldest_turn_one_level_at_a_time_without_dropping_questi
             level_overrides={"old-human": target_level},
         )
         limit = estimate_message_tokens(
-            [{"role": "system", "content": "系统"}, *desired, current]
+            [{"role": "system", "content": "系统"},
+             historical_reference_message(project_historical_references(
+                 history, memories, level_overrides={"old-human": target_level},
+             )), *desired, current]
         )
         context = build_model_context(
             state,
@@ -326,7 +342,7 @@ def test_budget_degrades_oldest_turn_one_level_at_a_time_without_dropping_questi
             "recent-human": "L0",
         }
         assert context.budget_report is not None
-        assert context.budget_report.dropped_completed_message_count == 0
+        assert context.budget_report.dropped_completed_message_count == (1 if target_level == "L3" else 0)
         assert context.diagnostics.history_truncated is True
         assert f"history_level_{target_level.lower()}" in (
             context.budget_report.projection_reasons

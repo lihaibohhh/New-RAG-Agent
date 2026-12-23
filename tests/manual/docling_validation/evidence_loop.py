@@ -60,7 +60,7 @@ def prepare(source):
     chunks = SQLiteChunkStoreAdapter(database_path=str(root / "chunks.sqlite3"))
     chunks.write(mapped, batch_label="isolated-evidence-loop", global_offset=0)
     chunks.finish_ingestion(success=True)
-    fixtures = Path(__file__).parents[2] / "tests/fixtures"
+    fixtures = Path(__file__).parents[2] / "fixtures"
     questions = {
         q["id"]: q for q in read(fixtures / "pdf_stability_questions.json")["cases"]
     }

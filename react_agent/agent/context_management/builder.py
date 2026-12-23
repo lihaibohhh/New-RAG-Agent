@@ -25,6 +25,7 @@ from react_agent.agent.context_management.contracts import (
 from react_agent.agent.context_management.evidence import attach_evidence_index
 from react_agent.agent.context_management.projection import (
     project_historical_turns,
+    historical_reference_message,
     project_tool_content,
     project_current_tool_messages,
 )
@@ -369,18 +370,19 @@ def build_model_context(
     model_input: list[Any] = [{"role": "system", "content": system_prompt}]
     if directive:
         model_input.append({"role": "system", "content": directive})
-    if historical_evidence_text:
-        model_input.append(
-            {"role": "assistant", "content": historical_evidence_text}
-        )
+    reference = historical_reference_message(
+        selection.historical_references, legacy_text=historical_evidence_text,
+    )
+    if reference is not None:
+        model_input.append(reference)
     model_input.extend(selected)
     diagnostics = ContextDiagnostics(
         source_message_count=len(source_messages),
-        selected_message_count=len(selected) + bool(historical_evidence_text),
+        selected_message_count=len(selected) + (reference is not None),
         estimated_history_tokens=counter.count(selected)
         + (
-            counter.count([{"content": historical_evidence_text}])
-            if historical_evidence_text
+            counter.count([reference])
+            if reference is not None
             else 0
         ),
         completed_message_count=len(source_segments.completed),
@@ -524,7 +526,8 @@ def build_finalization_context(
             budget_report,
             current_user_tokens=question_tokens,
             current_turn_other_tokens=0,
-            evidence_tokens=max(0, combined_tokens - question_tokens),
+            evidence_tokens=(budget_report.historical_evidence_tokens
+                             + max(0, combined_tokens - question_tokens)),
             evidence_records_omitted_by_budget=(
                 budget_report.evidence_records_omitted_by_budget
                 + total_evidence_omitted
@@ -535,20 +538,22 @@ def build_finalization_context(
     model_input: list[Any] = [{"role": "system", "content": system_prompt}]
     if directive:
         model_input.append({"role": "system", "content": directive})
-    if historical_evidence_text:
-        model_input.append(
-            {"role": "assistant", "content": historical_evidence_text}
-        )
+    reference = historical_reference_message(
+        selection.historical_references, include_locators=False,
+        legacy_text=historical_evidence_text,
+    )
+    if reference is not None:
+        model_input.append(reference)
     model_input.extend(selected)
 
     removed_protocol_messages = len(segments.completed) - len(history)
     diagnostics = ContextDiagnostics(
         source_message_count=len(source_messages),
-        selected_message_count=len(selected) + bool(historical_evidence_text),
+        selected_message_count=len(selected) + (reference is not None),
         estimated_history_tokens=counter.count(selected)
         + (
-            counter.count([{"content": historical_evidence_text}])
-            if historical_evidence_text
+            counter.count([reference])
+            if reference is not None
             else 0
         ),
         completed_message_count=len(segments.completed),

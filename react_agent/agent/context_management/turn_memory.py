@@ -22,6 +22,7 @@ from react_agent.agent.context_management.segmentation import (
     segment_turn_blocks,
 )
 from react_agent.agent.tool_flow import extract_tool_call_ids
+from react_agent.agent.context_management.visibility import strip_historical_reference_suffix
 
 
 MAX_TURN_RAG_EVIDENCE = 3
@@ -127,7 +128,7 @@ def _final_answer(block: tuple[Any, ...]) -> str | None:
             continue
         content = _message_text(message)
         if content.strip():
-            return content
+            return strip_historical_reference_suffix(content)
     return None
 
 

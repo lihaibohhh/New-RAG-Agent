@@ -32,7 +32,7 @@ def test_mcp_service_is_independent_from_agent() -> None:
 
 def test_mcp_stdio_modules_do_not_print_to_stdout() -> None:
     project_root = Path(__file__).parent.parent
-    paths = [project_root / "mcp_rag_server.py"]
+    paths = [project_root / "entrypoints" / "mcp_rag_server.py"]
     paths.extend((project_root / "mcp_service").rglob("*.py"))
 
     for path in paths:
@@ -155,9 +155,9 @@ async def test_mcp_server_registers_admin_tools_only_when_enabled(monkeypatch) -
 
 def test_compatibility_entrypoint_has_no_import_time_runtime(monkeypatch) -> None:
     monkeypatch.delenv("KNOWLEDGE_SERVICE_URL", raising=False)
-    sys.modules.pop("mcp_rag_server", None)
+    sys.modules.pop("entrypoints.mcp_rag_server", None)
 
-    module = __import__("mcp_rag_server")
+    module = __import__("entrypoints.mcp_rag_server", fromlist=["main"])
 
     assert callable(module.main)
     assert not hasattr(module, "server")
@@ -258,7 +258,7 @@ async def test_stdio_subprocess_initialize_and_list_tools(tmp_path: Path) -> Non
     stderr_path = tmp_path / "stderr.log"
     parameters = StdioServerParameters(
         command=sys.executable,
-        args=[str(project_root / "mcp_rag_server.py")],
+        args=["-m", "entrypoints.mcp_rag_server"],
         cwd=project_root,
         env=environment,
     )

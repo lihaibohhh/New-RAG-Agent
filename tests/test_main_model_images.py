@@ -89,7 +89,7 @@ async def test_graph_keeps_only_references_and_history_requires_explicit_selecti
             return AIMessage(content='已看见原图。[report.pdf 第3页]')
     model = Model()
     deps = AgentDependencies(config=AgentContext(enable_web_search=False),
-        model_provider=lambda: model, tools=(tool,), figure_reader=read,
+        model_provider=lambda: model, tools=(tool,), load_figure_evidence=read,
         tool_capabilities={tool.name: frozenset({ToolCapability.EVIDENCE_READING})})
     graph = build_base_graph().compile(checkpointer=MemorySaver())
     config = {'configurable': {'thread_id': 'offline:main-images'}}
@@ -117,7 +117,7 @@ async def test_both_model_paths_see_images_without_image_token_estimation(kind):
     state = State(messages=[HumanMessage(content='核对原图')],
                   turn_image_references=[reference()], image_references=[reference()])
     deps = AgentDependencies(config=AgentContext(enable_tools=False),
-        model_provider=Model, tools=(), figure_reader=read, model_ref='test:images')
+        model_provider=Model, tools=(), load_figure_evidence=read, model_ref='test:images')
     _, update = await invoke_chat_model(state, deps, None, allow_tools=False,
                                         directive=None, context_kind=kind)
     d = update['last_context_diagnostics']
@@ -167,4 +167,23 @@ def test_runtime_injects_main_model_image_port_only_for_enabled_direct_mode(monk
         return evidence(block)
     deps = container._compose_agent_dependencies(AgentContext(enable_web_search=False),
                                                 SimpleNamespace(read_figure_evidence=read))
-    assert (deps.figure_reader is read) is attached
+    if attached:
+        assert deps.load_figure_evidence is read
+    else:
+        assert deps.load_figure_evidence is None
+
+
+def test_enabled_main_model_requires_figure_method_on_rag_service(monkeypatch):
+    from react_agent.runtime import container
+
+    monkeypatch.delenv("FIGURE_READER_ENABLED", raising=False)
+    monkeypatch.delenv("FIGURE_READER_MODE", raising=False)
+    monkeypatch.setattr(
+        container.settings.tools,
+        "figure_reader",
+        FigureReaderConfig(enabled=True, mode="main_model"),
+    )
+    with pytest.raises(AttributeError, match="read_figure_evidence"):
+        container._compose_agent_dependencies(
+            AgentContext(enable_web_search=False), SimpleNamespace(),
+        )

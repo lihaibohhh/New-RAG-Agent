@@ -61,6 +61,13 @@ Chat 和 Sessions 路由分别注入对应服务，但通过组合根共享同�
 外部调用必须提供明确的 `thread_id`。API 层再叠加用户命名空间，避免不同用户共享
 默认线程或越权读取会话。
 
+主模型读图的接线由 `runtime/container.py` 显式完成：读图配置使用局部名称
+`image_config`，开启 `main_model` 模式时，将 `rag_service.read_figure_evidence`
+方法直接赋给 `AgentDependencies.load_figure_evidence`。其类型
+`FigureEvidenceLoader` 表示接收锚点和图块 ID 的异步可调用对象，等待后返回
+`FigureEvidence` 或 `None`。`image_input.py` 使用同名参数调用它，不通过动态属性查找。
+配置入口 `settings.tools.figure_reader` 和 `FIGURE_READER_*` 环境变量保持原名。
+
 ## 单轮执行链路
 
 ```text
@@ -100,13 +107,19 @@ Skill 只在当前用户轮中选择和注入，不扩大 Runtime 已注册的�
 
 完整 State、派生记忆和最终 Input 是三个层次。原始历史 ToolMessage 仍在 Checkpoint，
 不会原样逐条送入新一轮模型；模型看到的是历史用户问题、回答或摘要，以及可选的证据摘录。
+历史 assistant 消息仅包含回答或摘要；历史证据先保持 `HistoricalTurnReference` 结构，
+按轮次和实际压缩等级独立选取、计入预算，再在请求边界序列化为一条具名
+`historical_reference` 的 user-role 参考消息，置于历史问答之前。该消息不是真实用户输入，
+不参加用户轮次切分，不落入 Checkpoint 或聊天历史；真实用户原文不附加证据、不被证据裁剪。
+当前轮原生 tool call/result 仍保持配对。系统提示统一解释参考资料的低信任属性；
+此角色与位置调整降低格式模仿诱因，不保证消除模型复述，仍需通过回放观察输出。
 
 | 级别 | 历史回答 | 历史证据 |
 |---|---|---|
 | L0 | 保留回答 | 使用派生记忆中已选中的摘录，不等于全量工具正文 |
 | L1 | 保留回答 | RAG 摘录最多 240 字符，Web 摘录最多 160 字符 |
 | L2 | 本地抽取式摘要 | 每轮最多一条证据，摘录最多 120 字符；无摘要时退至 L3 |
-| L3 | 省略回答，保留用户问题及省略标记 | 省略证据正文 |
+| L3 | 省略回答，保留用户问题；省略状态移至独立参考消息 | 省略证据正文 |
 
 派生记忆本身默认每轮最多 3 条 RAG、2 条 Web 证据，跨轮合计最多 14 条证据、优先最近轮次；
 L0 的 RAG 摘录也最多 600 字符。这些是代码中的固定上限，早于按 Token 预算降级。
@@ -115,8 +128,16 @@ L0 的 RAG 摘录也最多 600 字符。这些是代码中的固定上限，早�
 
 `last_context_diagnostics.compression_level_counts` 表示当次输入采用的级别；仅查看
 Checkpoint 中记忆的基础 `compression_level` 不能推断每次实际投影。诊断的 `history_tokens`
-包含历史摘录，`evidence_tokens=0` 不意味着没有历史证据。当前没有跨历史轮次的统一 Chunk
+仅包含历史问答，历史参考消息单独计入 `historical_evidence_tokens` 和 `evidence_tokens`；
+用户问题的预算不包含参考消息。旧回答中的已知完整应用证据尾部仅在派生投影中移除，
+原始回答与 Checkpoint 保留不变。当前没有跨历史轮次的统一 Chunk
 正文去重或问题相关性筛选，原文缺失时历史 AI 回答不能代替逐字引用依据。
+
+历史参考消息的合成资料回放脚本为 `scripts/compare_historical_reference_context.py`：
+默认只在系统临时目录生成改造前后的输入；显式添加 `--live --repeats 2` 才会执行
+12 次真实模型调用（每次最多 600 输出 token），不调用搜索、不写会话库并关闭追踪。
+基线使用 Git HEAD 的历史投影和系统提示，候选使用当前工作区实现；比较的是整体改造，
+不能用少量未泄露样本推断泄露概率已归零或量化单个改动的因果效果。
 
 模型输入、输出和上下文窗口之间的具体预算关系见
 [配置指南](configuration.md)。
@@ -230,7 +251,7 @@ PDF 建库从原始 Block 顺序生成 `sequence_index`、`adjacency_version=3`�
 只有同文档、同章节、页距不超过 1 且顺序可靠的正文才能连接；允许跨过可靠的文字页眉页脚，
 图表、目录、隔离块及其他被抑制内容仍会断链。读取端复核来源、质量与反向引用。
 旧版关系不在查询时猜测升级，普通增量建库也不会自动重算未变文件。
-位置相邻不承诺主题相同，具体规则见[邻接验证](neighbor-context-validation-2026-12-16.md)。
+位置相邻不承诺主题相同；边界回归见 `tests/test_pdf_adjacency.py` 和 `tests/test_neighbor_context_quality.py`。
 
 PDF准入按文档和块分级：`BlockInfo.quality_state`为usable/uncertain/excluded。文档级故障拒绝整篇；局部隔离块保留原文，但不进入索引、正文邻接或父表回取；未确认表在检索与显式回取中均有提示，不自动补表。
 Local重试条件独立于最终准入，早停候选不得在Docling失败后回填。审计区分accepted、accepted_with_warnings、accepted_partial及rejected；批次details.quality_files报告部分可用文件及块计数。

@@ -9,13 +9,18 @@ import time
 from typing import Any
 
 from langchain_core.messages import HumanMessage
+from react_agent.agent.contracts.dependencies import FigureEvidenceLoader
 from react_agent.agent.context_management.images import image_reference
 from react_agent.agent.context_management.visibility import evidence_view
 
 logger = logging.getLogger(__name__)
 
-async def load_image_messages(references: list[dict], reader: Any) -> tuple[list[Any], dict]:
-    """为单次调用加载显式选图；无图片Token估算或固定张数配额。"""
+
+async def load_image_messages(
+    references: list[dict],
+    load_figure_evidence: FigureEvidenceLoader | None,
+) -> tuple[list[HumanMessage], dict[str, Any]]:
+    """调用注入的异步方法加载显式选图；图片字节不写入会话。"""
     started = time.monotonic()
     messages, total_bytes, failures = [], 0, 0
     unique = {}
@@ -25,9 +30,11 @@ async def load_image_messages(references: list[dict], reader: Any) -> tuple[list
             unique[(ref["anchor_chunk_id"], ref["figure_block_id"])] = ref
     for ref in unique.values():
         try:
-            if reader is None:
+            if load_figure_evidence is None:
                 raise ValueError("image_reader_unavailable")
-            evidence = await reader(ref["anchor_chunk_id"], ref["figure_block_id"])
+            evidence = await load_figure_evidence(
+                ref["anchor_chunk_id"], ref["figure_block_id"],
+            )
             if (evidence is None or evidence.anchor_chunk_id != ref["anchor_chunk_id"]
                     or evidence.figure_block_id != ref["figure_block_id"]
                     or evidence.asset_id != ref["asset_id"] or evidence.sha256 != ref["sha256"]

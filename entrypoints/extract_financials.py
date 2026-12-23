@@ -1,4 +1,4 @@
-# src/scripts/extract_financials.py
+# 财务数据抽取维护入口
 import json
 import re
 import sqlite3

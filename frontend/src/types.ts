@@ -67,5 +67,6 @@ export interface HistoryResponse {
 export interface LocalSession {
   id: string;
   title: string;
+  customTitle?: boolean;
   updatedAt: number;
 }

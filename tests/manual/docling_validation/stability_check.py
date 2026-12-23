@@ -87,7 +87,7 @@ def main() -> None:
         units[sample_dir.name] = json.loads(
             (sample_dir / "chunks.json").read_text(encoding="utf-8")
         )
-    fixtures = Path(__file__).parents[2] / "tests" / "fixtures"
+    fixtures = Path(__file__).parents[2] / "fixtures"
     for kind in ("tables", "figures"):
         for case in json.loads(
             (fixtures / f"pdf_stability_{kind}.json").read_text(encoding="utf-8")

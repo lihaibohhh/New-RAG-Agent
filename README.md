@@ -218,13 +218,13 @@ Agent 本地启动仍需可用的远程 Knowledge Service。也可单独启动�
 conda run -n new_agent python -m uvicorn knowledge.server:app --host 127.0.0.1 --port 8001
 
 # Streamlit
-conda run -n new_agent python -m streamlit run scripts/streamlit_app.py
+conda run -n new_agent python -m streamlit run entrypoints/streamlit_app.py
 
 # FastAPI
 conda run -n new_agent python -m uvicorn api.main:app --host 0.0.0.0 --port 8000 --reload
 
 # MCP stdio
-conda run -n new_agent python mcp_rag_server.py
+conda run -n new_agent python -m entrypoints.mcp_rag_server
 ```
 
 ## 证据与上下文
@@ -381,15 +381,15 @@ RAG 数据集生成、确定性检索评测和 RAGAS 流程见
 ├── agent_tools/            # RAG、Web、文档工具适配器、实验性 SQL 模块及共享协议
 ├── mcp_service/            # MCP stdio 适配器
 ├── eval/                   # 数据集与 RAGAS 评测
-├── tests/                  # 离线测试
-└── scripts/                # Streamlit 入口、数据检查与离线处理脚本
+├── entrypoints/            # Streamlit、MCP、PDF 质检与财务抽取入口
+└── tests/                  # 离线回归；manual/ 为显式手工验收
 ```
 
 ## 详细文档
 
 | 文档 | 内容 |
 |---|---|
-| [文档索引](docs/README.md) | 长期指南、保留的验收记录与阅读顺序 |
+| [文档索引](docs/README.md) | 架构、配置、部署和评测指南 |
 | [架构说明](docs/architecture.md) | Agent、Knowledge、RAG、会话与服务边界 |
 | [配置指南](docs/configuration.md) | 模型、Token、工具预算、持久化和 Knowledge 配置 |
 | [部署指南](docs/deployment.md) | Docker、健康检查、Docling、MCP 和本地运行 |

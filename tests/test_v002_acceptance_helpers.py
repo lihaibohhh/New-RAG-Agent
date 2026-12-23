@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 
 from knowledge.contracts import KnowledgeDocument
-from scripts.probe_v002_embedding import ImageTextReranker, compact_image_text
+from tests.manual.probe_v002_embedding import ImageTextReranker, compact_image_text
 
 
 def test_compact_input_preserves_ocr_numbers_and_repeated_axis_labels():

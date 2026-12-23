@@ -38,7 +38,7 @@ jobs:
 
       - name: Run Ruff
         run: |
-          python -m ruff check react_agent api knowledge scripts tests
+          python -m ruff check react_agent api knowledge entrypoints tests
 
       - name: Run offline tests
         run: |

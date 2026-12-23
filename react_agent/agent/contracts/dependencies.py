@@ -19,6 +19,8 @@ from react_agent.skills import SkillRegistry
 
 
 ModelProvider = Callable[[], BaseChatModel]
+# 接收命中锚点和图块 ID；等待完成后返回图片证据或 None。
+FigureEvidenceLoader = Callable[[str, str], Awaitable[FigureEvidence | None]]
 
 
 class ToolCapability(str, Enum):
@@ -48,7 +50,7 @@ class AgentDependencies:
     reserved_completion_tokens: int = 8192
     chunk_reader: Callable[[list[str]], Awaitable[Sequence[StoredChunk]]] | None = None
     table_reader: Callable[..., Awaitable[Sequence[TableEvidence]]] | None = None
-    figure_reader: Callable[[str, str], Awaitable[FigureEvidence | None]] | None = None
+    load_figure_evidence: FigureEvidenceLoader | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.config, AgentContext):
@@ -115,6 +117,7 @@ class AgentDependencies:
 
 __all__ = [
     "AgentDependencies",
+    "FigureEvidenceLoader",
     "ModelProvider",
     "ToolCapability",
 ]

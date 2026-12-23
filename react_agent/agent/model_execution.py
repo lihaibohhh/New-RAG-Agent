@@ -129,7 +129,7 @@ async def invoke_chat_model(
     )
     context_state = await expand_neighbor_context(state, dependencies)
     image_messages, image_metrics = await load_image_messages(
-        state.turn_image_references, dependencies.figure_reader)
+        state.turn_image_references, dependencies.load_figure_evidence)
     context_state = with_image_reference_index(
         context_state, image_messages,
         tools_enabled=tools_enabled and context_kind != "finalizer",

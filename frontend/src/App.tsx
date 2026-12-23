@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { AgentApiError, ResearchAgentClient } from "./api/agentClient";
+import { StreamEventBuffer } from "./api/streamEventBuffer";
+import { ChatMessageItem } from "./ChatMessageItem";
 import {
   ClockIcon,
   DatabaseIcon,
@@ -14,26 +14,14 @@ import {
   TrashIcon,
 } from "./icons";
 import { loadApiKey, loadSessions, saveApiKey, saveSessions } from "./storage";
+import { EMPTY_USAGE, SessionRuntime } from "./sessionRuntime";
+import { SessionIdentity } from "./SessionIdentity";
 import type {
   AgentEvent,
   ChatMessage,
   HealthResponse,
   LocalSession,
-  ToolRun,
-  UsageSummary,
 } from "./types";
-
-const EMPTY_USAGE: UsageSummary = {
-  modelCalls: 0,
-  promptTokens: 0,
-  completionTokens: 0,
-  totalTokens: 0,
-  totalCost: 0,
-  currency: "CNY",
-  totalMs: null,
-  ttftMs: null,
-  unpricedModelCount: 0,
-};
 
 const EXAMPLE_PROMPTS = [
   "汽车行业2026年十大趋势是什么？",
@@ -76,18 +64,22 @@ function App() {
     initialSessions.length > 0 ? initialSessions : [initialSession],
   );
   const [activeSessionId, setActiveSessionId] = useState(initialSession.id);
+  const activeSession = sessions.find((session) => session.id === activeSessionId);
   const [apiKey, setApiKey] = useState(loadApiKey);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [tools, setTools] = useState<ToolRun[]>([]);
-  const [usage, setUsage] = useState<UsageSummary>(EMPTY_USAGE);
-  const [input, setInput] = useState("");
+  // 请求属于会话；activeSessionId 只决定当前显示哪个会话。
+  const runtime = useMemo(() => new SessionRuntime(), [apiKey]);
+  const sessionViews = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot);
+  const { messages, tools, usage, input, error, isStreaming, isLoadingHistory } =
+    sessionViews[activeSessionId] ?? runtime.get(activeSessionId);
+  const { setMessages, setTools, setUsage, setInput, setError } = useMemo(() => ({
+    setMessages: runtime.setter(activeSessionId, "messages"),
+    setTools: runtime.setter(activeSessionId, "tools"),
+    setUsage: runtime.setter(activeSessionId, "usage"),
+    setInput: runtime.setter(activeSessionId, "input"),
+    setError: runtime.setter(activeSessionId, "error"),
+  }), [activeSessionId, runtime]);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState(false);
-  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
-  const [isStreaming, setIsStreaming] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const abortRef = useRef<AbortController | null>(null);
   const messageEndRef = useRef<HTMLDivElement | null>(null);
   const toolSequenceRef = useRef(0);
 
@@ -95,6 +87,9 @@ function App() {
     () => new ResearchAgentClient({ apiKey }),
     [apiKey],
   );
+
+  // 关闭应用或更换身份时清理连接；切换会话不执行此清理。
+  useEffect(() => () => runtime.reset(), [runtime]);
 
   useEffect(() => {
     saveSessions(sessions);
@@ -105,7 +100,10 @@ function App() {
   }, [apiKey]);
 
   useEffect(() => {
-    messageEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    const frame = requestAnimationFrame(() => {
+      messageEndRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
+    });
+    return () => cancelAnimationFrame(frame);
   }, [messages]);
 
   useEffect(() => {
@@ -123,10 +121,8 @@ function App() {
   const loadHistory = useCallback(
     async (sessionId: string) => {
       setActiveSessionId(sessionId);
-      setError(null);
-      setTools([]);
-      setUsage(EMPTY_USAGE);
-      setIsLoadingHistory(true);
+      const request = runtime.beginHistory(sessionId);
+      if (request === null) return;
       try {
         const history = await client.history(sessionId);
         const visibleMessages = history.messages.filter(
@@ -134,26 +130,25 @@ function App() {
             (message.type === "human" || message.type === "ai") &&
             message.content.trim(),
         );
-        setMessages(
-          visibleMessages.map((message, index) => ({
+        runtime.finishHistory(sessionId, request, {
+          messages: visibleMessages.map((message, index) => ({
             id: message.id ?? `${sessionId}-${index}`,
             role: message.type === "human" ? "user" : "assistant",
             content: message.content,
           })),
-        );
+        });
       } catch (caught) {
         if (caught instanceof AgentApiError && caught.status === 404) {
-          setMessages([]);
+          runtime.finishHistory(sessionId, request, { messages: [] });
         } else {
-          setError(
-            caught instanceof Error ? caught.message : "读取会话历史失败",
-          );
+          runtime.finishHistory(sessionId, request, {
+            error: caught instanceof Error ? caught.message : "读取会话历史失败",
+            historyLoaded: false,
+          });
         }
-      } finally {
-        setIsLoadingHistory(false);
       }
     },
-    [client],
+    [client, runtime],
   );
 
   useEffect(() => {
@@ -161,20 +156,26 @@ function App() {
   }, [initialSession.id, loadHistory]);
 
   const createSession = useCallback(() => {
-    abortRef.current?.abort();
     const session = makeSession();
+    runtime.patch(session.id, { historyLoaded: true });
     setSessions((current) => [session, ...current]);
     setActiveSessionId(session.id);
-    setMessages([]);
-    setTools([]);
-    setUsage(EMPTY_USAGE);
-    setError(null);
-    setInput("");
-  }, []);
+  }, [runtime]);
+
+  const renameCurrentSession = useCallback((title: string) => {
+    const nextTitle = title.trim().slice(0, 64);
+    if (!nextTitle) return;
+    setSessions((current) => current.map((session) =>
+      session.id === activeSessionId
+        ? { ...session, title: nextTitle, customTitle: true }
+        : session,
+    ));
+  }, [activeSessionId]);
 
   const deleteCurrentSession = useCallback(async () => {
     const current = sessions.find((session) => session.id === activeSessionId);
-    if (!current || !window.confirm(`确定删除“${current.title}”吗？`)) {
+    if (!current || runtime.get(activeSessionId).isStreaming ||
+        !window.confirm(`确定删除“${current.title}”吗？`)) {
       return;
     }
 
@@ -190,13 +191,11 @@ function App() {
     const remaining = sessions.filter((session) => session.id !== activeSessionId);
     const next = remaining[0] ?? makeSession();
     const nextSessions = remaining.length > 0 ? remaining : [next];
+    runtime.remove(activeSessionId);
     setSessions(nextSessions);
     setActiveSessionId(next.id);
-    setMessages([]);
-    setTools([]);
-    setUsage(EMPTY_USAGE);
     void loadHistory(next.id);
-  }, [activeSessionId, client, loadHistory, sessions]);
+  }, [activeSessionId, client, loadHistory, runtime, sessions, setError]);
 
   const updateAssistant = useCallback(
     (assistantId: string, updater: (message: ChatMessage) => ChatMessage) => {
@@ -206,7 +205,7 @@ function App() {
         ),
       );
     },
-    [],
+    [setMessages],
   );
 
   const handleEvent = useCallback(
@@ -312,13 +311,16 @@ function App() {
         }));
       }
     },
-    [updateAssistant],
+    [setError, setTools, setUsage, updateAssistant],
   );
 
   const sendMessage = useCallback(
     async (rawMessage?: string) => {
       const prompt = (rawMessage ?? input).trim();
-      if (!prompt || isStreaming) return;
+      if (!prompt) return;
+      const sessionId = activeSessionId;
+      const controller = runtime.beginStream(sessionId);
+      if (controller === null) return;
 
       const userMessage: ChatMessage = {
         id: crypto.randomUUID(),
@@ -338,7 +340,6 @@ function App() {
       setUsage(EMPTY_USAGE);
       setError(null);
       setInput("");
-      setIsStreaming(true);
 
       setSessions((current) => {
         const updated = current.map((session) =>
@@ -346,7 +347,7 @@ function App() {
             ? {
                 ...session,
                 title:
-                  session.title === "新研究会话"
+                  !session.customTitle && session.title === "新研究会话"
                     ? prompt.slice(0, 24)
                     : session.title,
                 updatedAt: Date.now(),
@@ -356,18 +357,29 @@ function App() {
         return updated.sort((a, b) => b.updatedAt - a.updatedAt);
       });
 
-      const controller = new AbortController();
-      abortRef.current = controller;
+      const eventBuffer = new StreamEventBuffer((event) => {
+        if (runtime.ownsStream(sessionId, controller)) {
+          handleEvent(event, assistantId);
+        }
+      });
+      // 停止时先保留已经收到的文字；身份重置后旧请求不再拥有会话。
+      controller.signal.addEventListener("abort", eventBuffer.flush, { once: true });
 
       try {
         await client.streamEvents(
           prompt,
-          activeSessionId,
-          (event) => handleEvent(event, assistantId),
+          sessionId,
+          (event) => {
+            if (runtime.ownsStream(sessionId, controller) && !controller.signal.aborted) {
+              eventBuffer.push(event);
+            }
+          },
           controller.signal,
         );
       } catch (caught) {
-        if (caught instanceof DOMException && caught.name === "AbortError") {
+        if (!runtime.ownsStream(sessionId, controller)) return;
+        eventBuffer.flush();
+        if (controller.signal.aborted) {
           updateAssistant(assistantId, (message) => ({
             ...message,
             pending: false,
@@ -389,17 +401,22 @@ function App() {
           }));
         }
       } finally {
-        updateAssistant(assistantId, (message) => ({ ...message, pending: false }));
-        setIsStreaming(false);
-        abortRef.current = null;
+        eventBuffer.flush();
+        eventBuffer.dispose();
+        controller.signal.removeEventListener("abort", eventBuffer.flush);
+        if (runtime.ownsStream(sessionId, controller)) {
+          updateAssistant(assistantId, (message) => ({ ...message, pending: false }));
+          runtime.finishStream(sessionId, controller);
+        }
       }
     },
-    [activeSessionId, client, handleEvent, input, isStreaming, updateAssistant],
+    [activeSessionId, client, handleEvent, input, runtime, setError, setInput,
+      setMessages, setTools, setUsage, updateAssistant],
   );
 
   const stopStreaming = useCallback(() => {
-    abortRef.current?.abort();
-  }, []);
+    runtime.stop(activeSessionId);
+  }, [activeSessionId, runtime]);
 
   return (
     <div className="app-shell">
@@ -423,12 +440,14 @@ function App() {
             <button
               className={`session-item ${session.id === activeSessionId ? "active" : ""}`}
               key={session.id}
+              title={session.title}
               onClick={() => void loadHistory(session.id)}
               type="button"
             >
               <span className="session-title">{session.title}</span>
               <span className="session-time">
-                {new Date(session.updatedAt).toLocaleDateString("zh-CN", {
+                {sessionViews[session.id]?.isStreaming ? "生成中" :
+                  new Date(session.updatedAt).toLocaleDateString("zh-CN", {
                   month: "numeric",
                   day: "numeric",
                 })}
@@ -454,13 +473,12 @@ function App() {
 
       <main className="workspace">
         <header className="topbar">
-          <div>
-            <p className="eyebrow">EVIDENCE-BASED RESEARCH</p>
-            <h1>
-              {sessions.find((session) => session.id === activeSessionId)?.title ??
-                "研究会话"}
-            </h1>
-          </div>
+          <SessionIdentity
+            key={activeSessionId}
+            sessionId={activeSessionId}
+            title={activeSession?.title ?? "研究会话"}
+            onRename={renameCurrentSession}
+          />
           <div className="topbar-actions">
             <div className={`health-pill ${healthError ? "offline" : ""}`}>
               <span className="status-dot" />
@@ -473,6 +491,8 @@ function App() {
             <button
               aria-label="删除当前会话"
               className="icon-button danger"
+              disabled={isStreaming}
+              title={isStreaming ? "请先停止当前会话的生成" : "删除当前会话"}
               onClick={() => void deleteCurrentSession()}
               type="button"
             >
@@ -507,33 +527,7 @@ function App() {
           ) : (
             <div className="message-list">
               {messages.map((message) => (
-                <article className={`message ${message.role}`} key={message.id}>
-                  <div className="message-avatar">
-                    {message.role === "user" ? "你" : message.role === "assistant" ? "研" : "系"}
-                  </div>
-                  <div className="message-body">
-                    <div className="message-meta">
-                      {message.role === "user"
-                        ? "你"
-                        : message.role === "assistant"
-                          ? "Research Agent"
-                          : message.role === "tool"
-                            ? "工具记录"
-                            : "系统"}
-                      {message.pending && <span className="thinking">生成中</span>}
-                    </div>
-                    <div className={message.failed ? "message-error" : "message-content"}>
-                      {message.role === "assistant" && message.content ? (
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                          {message.content}
-                        </ReactMarkdown>
-                      ) : (
-                        message.content || (message.pending ? "正在组织答案…" : "")
-                      )}
-                      {message.pending && message.content && <span className="cursor" />}
-                    </div>
-                  </div>
-                </article>
+                <ChatMessageItem message={message} key={message.id} />
               ))}
               <div ref={messageEndRef} />
             </div>
@@ -551,7 +545,7 @@ function App() {
         <footer className="composer-wrap">
           <div className="composer">
             <textarea
-              disabled={isStreaming}
+              disabled={isStreaming || isLoadingHistory}
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey) {
@@ -571,7 +565,7 @@ function App() {
             ) : (
               <button
                 className="send-button"
-                disabled={!input.trim()}
+                disabled={!input.trim() || isLoadingHistory}
                 onClick={() => void sendMessage()}
                 type="button"
               >

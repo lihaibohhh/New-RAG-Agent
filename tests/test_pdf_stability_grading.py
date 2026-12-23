@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from scripts.docling_validation import stability_eval
+from tests.manual.docling_validation import stability_eval
 
 
 @pytest.mark.parametrize(

@@ -259,7 +259,7 @@ def test_removed_search_factory_is_not_exported():
 
 
 def test_prompt_comparison_script_composes_current_search_and_read_capabilities():
-    from scripts.compare_research_prompts import ALLOWED_TOOLS, make_dependencies
+    from tests.manual.compare_research_prompts import ALLOWED_TOOLS, make_dependencies
 
     service = SimpleNamespace(get_chunks_by_ids=None, read_table_evidence=None, read_figure_evidence=None)
     deps = make_dependencies(AgentContext(), service)
